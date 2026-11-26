@@ -11,50 +11,92 @@
  * - Footsteps, rain ambience & toggleable Vice Synthwave radio
  */
 export const ENGINE_SOUND_PROFILES = [
-  { id: 'tofas', label: 'Tofaş Abart', shortLabel: 'Tofaş', fullName: 'Tofaş Şahin • Abart Egzoz' },
-  { id: 'porsche', label: 'Porsche 911', shortLabel: 'Porsche', fullName: 'Porsche 911 • Flat-6 Fi Exhaust' },
-  { id: 'mercedes', label: 'Mercedes AMG', shortLabel: 'Mercedes', fullName: 'Mercedes-AMG • V8 BiTurbo' }
+  { id: 'porsche', label: 'Porsche 911 GT3', shortLabel: 'Porsche', fullName: 'Porsche 911 GT3 • Flat-6' },
+  { id: 'mercedes', label: 'Mercedes AMG', shortLabel: 'Mercedes', fullName: 'Mercedes-AMG • V8 BiTurbo' },
+  { id: 'tofas', label: 'Tofaş Abart', shortLabel: 'Tofaş', fullName: 'Tofaş Şahin • Abart Egzoz' }
+];
+
+const ENGINE_BANDS = {
+  porsche: [
+    { key: 'idle',    url: './audio/porsche_idle.wav',    baseRpm: 920 },
+    { key: 'low',     url: './audio/porsche_low.wav',     baseRpm: 2235 },
+    { key: 'mid',     url: './audio/porsche_mid.wav',     baseRpm: 3966 },
+    { key: 'highmid', url: './audio/porsche_highmid.wav', baseRpm: 4800 },
+    { key: 'high',    url: './audio/porsche_high.wav',    baseRpm: 6520 }
+  ],
+  mercedes: [
+    { key: 'idle', url: './audio/mercedes_idle.wav', baseRpm: 1120 },
+    { key: 'mid',  url: './audio/mercedes_mid.wav',  baseRpm: 2925 },
+    { key: 'high', url: './audio/mercedes_high.wav', baseRpm: 4400 }
+  ],
+  tofas: [
+    { key: 'idle', url: './audio/tofas_idle.wav', baseRpm: 1150 },
+    { key: 'mid',  url: './audio/tofas_mid.wav',  baseRpm: 2680 },
+    { key: 'high', url: './audio/tofas_high.wav', baseRpm: 4600 }
+  ]
+};
+
+const PORSCHE_CROSSOVERS = [
+  [1200, 1750], // idle -> low
+  [2650, 3400], // low -> mid
+  [4050, 4550], // mid -> highmid
+  [5100, 5950]  // highmid -> high
 ];
 
 const ENGINE_TUNING = {
-  tofas: {
-    pitch: 1.02,
-    filterOpen: 1.15,
-    bodyGain: 1.08,
-    lowShelfFreq: 120,
-    lowShelfGain: 4.4,
-    pipeFreq: 185,
-    pipeQ: 1.8,
-    pipeGain: 4.8,
-    drive: 1.85,
-    popIntensity: 1.25,
-    abartCrackle: true
-  },
   porsche: {
-    pitch: 1.02,
-    filterOpen: 1.28,
-    bodyGain: 1.0,
-    lowShelfFreq: 130,
-    lowShelfGain: 2.8,
-    pipeFreq: 430,
-    pipeQ: 1.2,
-    pipeGain: 2.4,
-    drive: 1.35,
+    pitch: 1.0,
+    idleRpm: 900,
+    redlineRpm: 8600,
+    filterMin: 3600,
+    filterMax: 14500,
+    bodyGain: 1.08,
+    lowShelfFreq: 105,
+    lowShelfGain: 1.8,
+    pipeFreq: 420,
+    pipeQ: 1.0,
+    pipeGain: 0.0,
+    drive: 0.0,
+    turboWhistle: false,
     popIntensity: 0.85,
-    abartCrackle: false
+    abartCrackle: false,
+    realCrackle: true
   },
   mercedes: {
     pitch: 0.98,
-    filterOpen: 1.06,
-    bodyGain: 1.1,
+    idleRpm: 800,
+    redlineRpm: 7200,
+    filterMin: 1800,
+    filterMax: 7800,
+    bodyGain: 1.06,
     lowShelfFreq: 110,
-    lowShelfGain: 6.0,
+    lowShelfGain: 4.2,
     pipeFreq: 140,
-    pipeQ: 1.5,
-    pipeGain: 3.4,
-    drive: 1.55,
-    popIntensity: 0.95,
-    abartCrackle: false
+    pipeQ: 1.4,
+    pipeGain: 2.2,
+    drive: 1.25,
+    turboWhistle: true,
+    popIntensity: 0.85,
+    abartCrackle: false,
+    realCrackle: false
+  },
+  tofas: {
+    pitch: 1.02,
+    idleRpm: 850,
+    redlineRpm: 6800,
+    filterMin: 1600,
+    filterMax: 7200,
+    bodyGain: 1.05,
+    lowShelfFreq: 120,
+    lowShelfGain: 3.6,
+    pipeFreq: 185,
+    pipeQ: 1.6,
+    pipeGain: 3.2,
+    drive: 1.45,
+    turboWhistle: true,
+    popIntensity: 1.1,
+    abartCrackle: true,
+    realCrackle: false
   }
 };
 
@@ -67,22 +109,19 @@ export class AudioEngine {
     this.reverbSend = null;
     this.initialized = false;
 
-    // Real-sample multi-car engine bank
-    this.activeEngineProfile = 'tofas';
+    // Real-sample multi-band pitch-locked engine bank
+    this.activeEngineProfile = 'porsche';
     this._engineBank = {};
     this._startBuffer = null;
+    this._porscheStartBuffer = null;
+    this._porscheCrackleBuffer = null;
     this._engineBuffersReady = false;
     this._engineSamplesLoading = false;
     this._engineSamplesFailed = false;
     this._engineLoopsStarted = false;
     this._pendingStart = false;
+    this._bandNodes = [];
 
-    this.engineIdleSrc = null;
-    this.engineMidSrc = null;
-    this.engineHighSrc = null;
-    this.engineIdleGain = null;
-    this.engineMidGain = null;
-    this.engineHighGain = null;
     this.engineLowShelf = null;
     this.enginePipePeak = null;
     this.engineShaper = null;
@@ -126,9 +165,11 @@ export class AudioEngine {
     this._stepCooldown = 0;
     this._prevGear = 1;
     this._rpm = 0.08;
+    this._rpmValue = 900;
     this._prevThrottle = false;
     this._prevNitro = false;
     this._shiftDipTimer = 0;
+    this._downshiftBlipTimer = 0;
     this._startDuckTimer = 0;
     this._overrunCooldown = 0;
     this._inVehicle = false;
@@ -221,43 +262,33 @@ export class AudioEngine {
   }
 
   _setupEngineNodes() {
-    // Real-sample 3-band engine mix bus -> lowshelf -> exhaust pipe resonance -> saturation -> load filter
-    this.engineIdleGain = this.ctx.createGain();
-    this.engineMidGain = this.ctx.createGain();
-    this.engineHighGain = this.ctx.createGain();
-    this.engineIdleGain.gain.value = 1.0;
-    this.engineMidGain.gain.value = 0.0;
-    this.engineHighGain.gain.value = 0.0;
-
+    // Pitch-locked multi-band engine bus -> subtle lowshelf -> pipe peak -> optional saturation -> load filter
     this.engineLowShelf = this.ctx.createBiquadFilter();
     this.engineLowShelf.type = 'lowshelf';
-    this.engineLowShelf.frequency.value = 120;
-    this.engineLowShelf.gain.value = 4.4;
+    this.engineLowShelf.frequency.value = 105;
+    this.engineLowShelf.gain.value = 1.8;
 
     this.enginePipePeak = this.ctx.createBiquadFilter();
     this.enginePipePeak.type = 'peaking';
-    this.enginePipePeak.frequency.value = 185;
-    this.enginePipePeak.Q.value = 1.8;
-    this.enginePipePeak.gain.value = 4.8;
+    this.enginePipePeak.frequency.value = 420;
+    this.enginePipePeak.Q.value = 1.0;
+    this.enginePipePeak.gain.value = 0.0;
 
     this.engineShaper = this.ctx.createWaveShaper();
-    this.engineShaper.curve = this._makeSaturationCurve(1.85);
+    this.engineShaper.curve = null;
     this.engineShaper.oversample = '2x';
 
     this.engineFilter = this.ctx.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
-    this.engineFilter.frequency.value = 2200;
-    this.engineFilter.Q.value = 0.85;
+    this.engineFilter.frequency.value = 12000;
+    this.engineFilter.Q.value = 0.65;
 
     this.engineGain = this.ctx.createGain();
     this.engineGain.gain.value = 0;
 
     this.engineReverbSend = this.ctx.createGain();
-    this.engineReverbSend.gain.value = 0.28;
+    this.engineReverbSend.gain.value = 0.24;
 
-    this.engineIdleGain.connect(this.engineLowShelf);
-    this.engineMidGain.connect(this.engineLowShelf);
-    this.engineHighGain.connect(this.engineLowShelf);
     this.engineLowShelf.connect(this.enginePipePeak);
     this.enginePipePeak.connect(this.engineShaper);
     this.engineShaper.connect(this.engineFilter);
@@ -281,14 +312,14 @@ export class AudioEngine {
     this._fallbackOscSub.start();
     this._fallbackOsc1.start();
 
-    // Intake / road & wind induction air layer
+    // Subtle road/wind induction air layer
     const airSrc = this.ctx.createBufferSource();
     airSrc.buffer = this.noiseBuffer;
     airSrc.loop = true;
     const airFilter = this.ctx.createBiquadFilter();
     airFilter.type = 'bandpass';
-    airFilter.frequency.value = 620;
-    airFilter.Q.value = 0.9;
+    airFilter.frequency.value = 580;
+    airFilter.Q.value = 0.7;
     this.intakeGain = this.ctx.createGain();
     this.intakeGain.gain.value = 0;
     airSrc.connect(airFilter);
@@ -296,14 +327,14 @@ export class AudioEngine {
     this.intakeGain.connect(this.masterGain);
     airSrc.start();
 
-    // Pressurized Turbocharger (filtered air rush + subtle compressor spool)
+    // Nitro boost air rush (and optional turbo whistle for turbo cars only)
     const turboAirSrc = this.ctx.createBufferSource();
     turboAirSrc.buffer = this.noiseBuffer;
     turboAirSrc.loop = true;
     this.turboNoiseFilter = this.ctx.createBiquadFilter();
     this.turboNoiseFilter.type = 'bandpass';
-    this.turboNoiseFilter.frequency.value = 2600;
-    this.turboNoiseFilter.Q.value = 2.8;
+    this.turboNoiseFilter.frequency.value = 2400;
+    this.turboNoiseFilter.Q.value = 2.0;
     this.turboNoiseGain = this.ctx.createGain();
     this.turboNoiseGain.gain.value = 0;
     turboAirSrc.connect(this.turboNoiseFilter);
@@ -326,31 +357,37 @@ export class AudioEngine {
     this._engineSamplesLoading = true;
 
     const urls = [
-      ['start', null, './audio/engine_start.wav']
+      ['start', 'default', './audio/engine_start.wav'],
+      ['start', 'porsche', './audio/porsche_start.wav'],
+      ['crackle', 'porsche', './audio/porsche_crackle.wav']
     ];
     for (const p of ENGINE_SOUND_PROFILES) {
-      urls.push([p.id, 'idle', `./audio/${p.id}_idle.wav`]);
-      urls.push([p.id, 'mid', `./audio/${p.id}_mid.wav`]);
-      urls.push([p.id, 'high', `./audio/${p.id}_high.wav`]);
+      const bands = ENGINE_BANDS[p.id] || [];
+      for (const b of bands) {
+        urls.push([p.id, b.key, b.url]);
+      }
     }
 
     try {
       const decodedList = await Promise.all(
-        urls.map(async ([group, band, url]) => {
+        urls.map(async ([group, key, url]) => {
           const res = await fetch(url);
           if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
           const arr = await res.arrayBuffer();
           const decoded = await this.ctx.decodeAudioData(arr);
-          return [group, band, decoded];
+          return [group, key, decoded];
         })
       );
 
-      for (const [group, band, buf] of decodedList) {
+      for (const [group, key, buf] of decodedList) {
         if (group === 'start') {
-          this._startBuffer = buf;
+          if (key === 'porsche') this._porscheStartBuffer = buf;
+          else this._startBuffer = buf;
+        } else if (group === 'crackle') {
+          if (key === 'porsche') this._porscheCrackleBuffer = buf;
         } else {
           if (!this._engineBank[group]) this._engineBank[group] = {};
-          this._engineBank[group][band] = buf;
+          this._engineBank[group][key] = buf;
         }
       }
       this._engineBuffersReady = true;
@@ -366,58 +403,69 @@ export class AudioEngine {
   }
 
   _stopEngineLoops() {
-    [this.engineIdleSrc, this.engineMidSrc, this.engineHighSrc].forEach((src) => {
-      if (src) {
-        try { src.stop(); } catch (_) {}
-        try { src.disconnect(); } catch (_) {}
+    for (const node of this._bandNodes) {
+      if (node.src) {
+        try { node.src.stop(); } catch (_) {}
+        try { node.src.disconnect(); } catch (_) {}
       }
-    });
-    this.engineIdleSrc = null;
-    this.engineMidSrc = null;
-    this.engineHighSrc = null;
+      if (node.gain) {
+        try { node.gain.disconnect(); } catch (_) {}
+      }
+    }
+    this._bandNodes = [];
     this._engineLoopsStarted = false;
   }
 
   _switchEngineLoops(profileId) {
     if (!this.ctx || !this._engineBuffersReady) return;
-    const bank = this._engineBank[profileId] || this._engineBank.tofas;
-    if (!bank || !bank.idle || !bank.mid || !bank.high) return;
+    const bands = ENGINE_BANDS[profileId] || ENGINE_BANDS.porsche;
+    const bank = this._engineBank[profileId] || this._engineBank.porsche;
+    if (!bank) return;
 
     this._stopEngineLoops();
     const now = this.ctx.currentTime;
 
-    const createLoop = (buffer, targetGain) => {
+    for (let i = 0; i < bands.length; i++) {
+      const b = bands[i];
+      const buffer = bank[b.key];
+      if (!buffer) continue;
+      const gain = this.ctx.createGain();
+      gain.gain.value = i === 0 ? 1.0 : 0.0;
+      gain.connect(this.engineLowShelf);
+
       const src = this.ctx.createBufferSource();
       src.buffer = buffer;
       src.loop = true;
       src.playbackRate.value = 1.0;
-      src.connect(targetGain);
-      src.start(now, Math.random() * Math.min(0.25, buffer.duration * 0.3));
-      return src;
-    };
+      src.connect(gain);
+      src.start(now, Math.random() * Math.min(0.22, buffer.duration * 0.25));
 
-    this.engineIdleSrc = createLoop(bank.idle, this.engineIdleGain);
-    this.engineMidSrc = createLoop(bank.mid, this.engineMidGain);
-    this.engineHighSrc = createLoop(bank.high, this.engineHighGain);
-    this._engineLoopsStarted = true;
+      this._bandNodes.push({ src, gain, band: b });
+    }
+    this._engineLoopsStarted = this._bandNodes.length > 0;
 
-    const tuning = ENGINE_TUNING[profileId] || ENGINE_TUNING.tofas;
+    const tuning = ENGINE_TUNING[profileId] || ENGINE_TUNING.porsche;
     this.engineLowShelf.frequency.setTargetAtTime(tuning.lowShelfFreq, now, 0.04);
     this.engineLowShelf.gain.setTargetAtTime(tuning.lowShelfGain, now, 0.04);
     this.enginePipePeak.frequency.setTargetAtTime(tuning.pipeFreq, now, 0.04);
     this.enginePipePeak.Q.setTargetAtTime(tuning.pipeQ, now, 0.04);
     this.enginePipePeak.gain.setTargetAtTime(tuning.pipeGain, now, 0.04);
-    this.engineShaper.curve = this._makeSaturationCurve(tuning.drive);
+    this.engineShaper.curve = tuning.drive > 0 ? this._makeSaturationCurve(tuning.drive) : null;
   }
 
   setEngineProfile(profileId, playRevFeedback = true) {
     if (!ENGINE_TUNING[profileId]) return null;
     this.activeEngineProfile = profileId;
+    const tuning = ENGINE_TUNING[profileId];
+    this._rpmValue = Math.max(tuning.idleRpm, this._rpmValue);
     if (this.initialized && this._engineBuffersReady) {
       this._switchEngineLoops(profileId);
       if (playRevFeedback && this._inVehicle) {
         this._rpm = Math.max(this._rpm, 0.62);
-        if (ENGINE_TUNING[profileId].abartCrackle) {
+        this._rpmValue = Math.max(this._rpmValue, tuning.redlineRpm * 0.62);
+        if (tuning.realCrackle) {
+          this.playPorscheCrackle(0.75);
+        } else if (tuning.abartCrackle) {
           this.playAbartCrackle(0.75);
         } else {
           this.playExhaustPop(0.75);
@@ -435,29 +483,52 @@ export class AudioEngine {
 
   playEngineStart() {
     if (!this.initialized || !this.ctx) return;
-    if (!this._engineBuffersReady || !this._startBuffer) {
+    const isPorsche = this.activeEngineProfile === 'porsche';
+    const buf = (isPorsche && this._porscheStartBuffer) ? this._porscheStartBuffer : this._startBuffer;
+    if (!this._engineBuffersReady || !buf) {
       this._pendingStart = true;
       return;
     }
-    const tuning = ENGINE_TUNING[this.activeEngineProfile] || ENGINE_TUNING.tofas;
+    const tuning = ENGINE_TUNING[this.activeEngineProfile] || ENGINE_TUNING.porsche;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
-    src.buffer = this._startBuffer;
-    src.playbackRate.value = Math.max(0.85, Math.min(1.18, tuning.pitch));
+    src.buffer = buf;
+    src.playbackRate.value = isPorsche ? 1.0 : Math.max(0.85, Math.min(1.18, tuning.pitch));
 
     const g = this.ctx.createGain();
+    const peakGain = isPorsche ? 0.68 : 0.56 * tuning.bodyGain;
+    const dur = Math.min(1.35, buf.duration);
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.56 * tuning.bodyGain, now + 0.04);
-    g.gain.setValueAtTime(0.56 * tuning.bodyGain, now + 0.82);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 1.35);
+    g.gain.linearRampToValueAtTime(peakGain, now + 0.04);
+    g.gain.setValueAtTime(peakGain, now + Math.max(0.15, dur - 0.34));
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     src.connect(g);
     g.connect(this.masterGain);
     g.connect(this.engineReverbSend);
     src.start(now);
 
-    this._startDuckTimer = 0.68;
-    this._rpm = 0.28;
+    this._startDuckTimer = isPorsche ? 0.85 : 0.68;
+    this._rpm = 0.25;
+    this._rpmValue = isPorsche ? 2150 : 1850;
+  }
+
+  playPorscheCrackle(strength = 0.7) {
+    if (!this.initialized || !this.ctx || !this._porscheCrackleBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._porscheCrackleBuffer;
+    src.playbackRate.value = 0.93 + Math.random() * 0.14;
+
+    const g = this.ctx.createGain();
+    const vol = Math.min(0.65, Math.max(0.15, strength * 0.52));
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + this._porscheCrackleBuffer.duration);
+
+    src.connect(g);
+    g.connect(this.masterGain);
+    g.connect(this.engineReverbSend);
+    src.start(now);
   }
 
   playAbartCrackle(strength = 0.85) {
@@ -953,32 +1024,40 @@ export class AudioEngine {
     this._inVehicle = !!state.inVehicle;
 
     if (state.inVehicle) {
-      const tuning = ENGINE_TUNING[this.activeEngineProfile] || ENGINE_TUNING.tofas;
-      const spd = Math.min(1.25, Math.max(0, state.speedRatio || 0));
+      const tuning = ENGINE_TUNING[this.activeEngineProfile] || ENGINE_TUNING.porsche;
+      const spd = Math.min(1.30, Math.max(0, state.speedRatio || 0));
 
-      // 5-speed automatic transmission gear ratios
-      const gearBounds = [0, 0.24, 0.46, 0.68, 0.88, 1.26];
-      let gear = 1;
-      for (let g = 1; g <= 5; g++) {
-        if (spd >= gearBounds[g - 1]) gear = g;
-      }
+      // Realistic 6-speed PDK / sports transmission with hysteresis and realistic RPM drop per gear
+      const gearBounds = [0, 0.23, 0.42, 0.61, 0.79, 0.96, 1.32];
+      const gearFloorRpm = [0, 950, 5200, 5850, 6200, 6450, 6700];
+      let gear = Math.max(1, Math.min(6, this._prevGear || 1));
+      while (gear < 6 && spd > gearBounds[gear]) gear++;
+      while (gear > 1 && spd < gearBounds[gear - 1] * 0.84) gear--;
+
       const gMin = gearBounds[gear - 1];
       const gMax = gearBounds[gear];
-      const gearProgress = Math.max(0, Math.min(1, (spd - gMin) / Math.max(0.14, gMax - gMin)));
+      const gearFrac = Math.max(0, Math.min(1.06, (spd - gMin) / Math.max(0.14, gMax - gMin)));
 
       if (gear > this._prevGear && state.throttle) {
-        this._shiftDipTimer = 0.16;
-        if (tuning.abartCrackle) {
-          this.playAbartCrackle(0.85);
+        this._shiftDipTimer = 0.095;
+        if (tuning.realCrackle) {
+          this.playPorscheCrackle(0.68);
+        } else if (tuning.abartCrackle) {
+          this.playAbartCrackle(0.82);
         } else {
-          this.playExhaustPop(0.75);
+          this.playExhaustPop(0.65);
         }
+      } else if (gear < this._prevGear && spd > 0.14) {
+        this._downshiftBlipTimer = 0.15;
       }
       this._prevGear = gear;
 
       if (this._overrunCooldown > 0) this._overrunCooldown -= dt;
-      if (this._prevThrottle && !state.throttle && this._rpm > 0.45 && this._overrunCooldown <= 0) {
-        if (tuning.abartCrackle) {
+      if (this._prevThrottle && !state.throttle && this._rpmValue > 4600 && this._overrunCooldown <= 0) {
+        if (tuning.realCrackle) {
+          this.playPorscheCrackle(0.55);
+          this._overrunCooldown = 0.55;
+        } else if (tuning.abartCrackle) {
           this.playAbartCrackle(0.68);
           this._overrunCooldown = 0.55;
         } else {
@@ -986,53 +1065,93 @@ export class AudioEngine {
           this._overrunCooldown = 0.45;
         }
       }
-      if (this._prevNitro && !state.nitro && spd > 0.2) {
+      if (this._prevNitro && !state.nitro && spd > 0.2 && tuning.turboWhistle) {
         this.playTurboBlowOff();
       }
       this._prevThrottle = !!state.throttle;
       this._prevNitro = !!state.nitro;
 
       if (this._shiftDipTimer > 0) this._shiftDipTimer = Math.max(0, this._shiftDipTimer - dt);
+      if (this._downshiftBlipTimer > 0) this._downshiftBlipTimer = Math.max(0, this._downshiftBlipTimer - dt);
       if (this._startDuckTimer > 0) this._startDuckTimer = Math.max(0, this._startDuckTimer - dt);
 
-      // Flywheel-smoothed RPM calculation
-      const shiftDip = this._shiftDipTimer > 0 ? 0.16 * (this._shiftDipTimer / 0.16) : 0;
-      const launchLoad = (state.throttle && spd < 0.18) ? 0.28 : 0;
-      const targetRpm = Math.max(
-        0.04,
-        Math.min(
-          1.15,
-          0.08 + gearProgress * 0.72 + (state.throttle ? 0.16 : 0) + launchLoad + (state.nitro ? 0.18 : 0) - shiftDip
-        )
-      );
-      const rpmRate = targetRpm > this._rpm ? 11.0 : 4.2;
-      this._rpm += (targetRpm - this._rpm) * Math.min(1, dt * rpmRate);
+      // Compute realistic target RPM in real RPM units (900 .. 8700 RPM)
+      const idleRpm = tuning.idleRpm;
+      const redlineRpm = tuning.redlineRpm;
+      const scaleMax = redlineRpm / 8600;
+      const gStart = gear === 1 ? idleRpm : gearFloorRpm[gear] * scaleMax;
+      const gPeak = (gear < 5 ? 8400 : 8580) * scaleMax;
+      let targetRpmVal = gStart + gearFrac * (gPeak - gStart);
 
+      if (gear === 1 && spd < 0.06) {
+        const idleBreath = Math.sin(now * 5.2) * 18 + Math.sin(now * 11.4) * 9;
+        targetRpmVal = state.throttle
+          ? Math.max(targetRpmVal, 2900 * scaleMax + (spd / 0.06) * 900)
+          : idleRpm + idleBreath;
+      } else if (!state.throttle) {
+        targetRpmVal = Math.max(idleRpm, targetRpmVal * 0.90);
+      }
+
+      if (state.nitro && state.throttle) {
+        targetRpmVal = Math.min(redlineRpm + 150, targetRpmVal + 420);
+      }
+      if (this._downshiftBlipTimer > 0) {
+        targetRpmVal = Math.min(redlineRpm, targetRpmVal + 620 * (this._downshiftBlipTimer / 0.15));
+      }
+
+      // Smooth flywheel inertia (quick climb under load, natural engine-brake fall)
+      const rpmRate = targetRpmVal > this._rpmValue ? 10.5 : 4.8;
+      this._rpmValue += (targetRpmVal - this._rpmValue) * Math.min(1, dt * rpmRate);
+      this._rpm = Math.max(0.05, Math.min(1.15, (this._rpmValue - idleRpm) / Math.max(1000, redlineRpm - idleRpm)));
+
+      const rpm = this._rpmValue;
       const r = this._rpm;
       const pMult = tuning.pitch;
 
-      if (this._engineLoopsStarted) {
-        // Equal-power 3-band crossfade across real idle / mid / high recordings
-        const idleT = Math.max(0, Math.min(1, r / 0.44));
-        const idleW = Math.cos(idleT * Math.PI * 0.5);
-
-        const midT = Math.max(0, Math.min(1, (r - 0.14) / 0.68));
-        const midW = Math.sin(midT * Math.PI);
-
-        const highT = Math.max(0, Math.min(1, (r - 0.42) / 0.58));
-        const highW = Math.sin(highT * Math.PI * 0.5);
-
-        const idleRate = Math.max(0.75, Math.min(1.42, (0.90 + r * 0.85) * pMult));
-        const midRate = Math.max(0.75, Math.min(1.38, (0.80 + (r - 0.14) * 0.72) * pMult));
-        const highRate = Math.max(0.76, Math.min(1.42, (0.78 + (r - 0.42) * 0.76) * pMult));
-
-        this.engineIdleSrc.playbackRate.setTargetAtTime(idleRate, now, 0.04);
-        this.engineMidSrc.playbackRate.setTargetAtTime(midRate, now, 0.04);
-        this.engineHighSrc.playbackRate.setTargetAtTime(highRate, now, 0.04);
-
-        this.engineIdleGain.gain.setTargetAtTime(idleW, now, 0.045);
-        this.engineMidGain.gain.setTargetAtTime(midW * 0.96, now, 0.045);
-        this.engineHighGain.gain.setTargetAtTime(highW * 0.96, now, 0.045);
+      if (this._engineLoopsStarted && this._bandNodes.length > 0) {
+        const nBands = this._bandNodes.length;
+        if (this.activeEngineProfile === 'porsche' && nBands === 5) {
+          // 5-band pitch-locked equal-power crossfade across real Porsche 911 GT3 recordings
+          for (let i = 0; i < nBands; i++) {
+            const node = this._bandNodes[i];
+            let w = 1.0;
+            if (i > 0) {
+              const [a, b] = PORSCHE_CROSSOVERS[i - 1];
+              const t = Math.max(0, Math.min(1, (rpm - a) / (b - a)));
+              w *= Math.sin(t * Math.PI * 0.5);
+            }
+            if (i < nBands - 1) {
+              const [a, b] = PORSCHE_CROSSOVERS[i];
+              const t = Math.max(0, Math.min(1, (rpm - a) / (b - a)));
+              w *= Math.cos(t * Math.PI * 0.5);
+            }
+            const rate = Math.max(0.55, Math.min(1.52, (rpm / node.band.baseRpm) * pMult));
+            node.src.playbackRate.setTargetAtTime(rate, now, 0.035);
+            node.gain.gain.setTargetAtTime(w, now, 0.04);
+          }
+        } else {
+          // 3-band pitch-locked crossfade for Mercedes / Tofas
+          const c0 = [1550, 2400];
+          const c1 = [3100, 4100];
+          for (let i = 0; i < nBands; i++) {
+            const node = this._bandNodes[i];
+            let w = 1.0;
+            if (i === 0) {
+              const t = Math.max(0, Math.min(1, (rpm - c0[0]) / (c0[1] - c0[0])));
+              w = Math.cos(t * Math.PI * 0.5);
+            } else if (i === 1) {
+              const tIn = Math.max(0, Math.min(1, (rpm - c0[0]) / (c0[1] - c0[0])));
+              const tOut = Math.max(0, Math.min(1, (rpm - c1[0]) / (c1[1] - c1[0])));
+              w = Math.sin(tIn * Math.PI * 0.5) * Math.cos(tOut * Math.PI * 0.5);
+            } else {
+              const tIn = Math.max(0, Math.min(1, (rpm - c1[0]) / (c1[1] - c1[0])));
+              w = Math.sin(tIn * Math.PI * 0.5);
+            }
+            const rate = Math.max(0.62, Math.min(1.50, (rpm / node.band.baseRpm) * pMult));
+            node.src.playbackRate.setTargetAtTime(rate, now, 0.04);
+            node.gain.gain.setTargetAtTime(w, now, 0.045);
+          }
+        }
         this._fallbackGain.gain.setTargetAtTime(0, now, 0.05);
       } else if (this._engineSamplesFailed) {
         const fundamental = (32 + r * 84) * pMult;
@@ -1041,20 +1160,23 @@ export class AudioEngine {
         this._fallbackGain.gain.setTargetAtTime(0.32, now, 0.05);
       }
 
-      // Dynamic throttle-load exhaust tone & starter ducking
-      const startDuck = this._startDuckTimer > 0 ? Math.max(0.15, 1.0 - (this._startDuckTimer / 0.68) * 0.85) : 1.0;
-      const filterFreq = (680 + r * 3800 + (state.throttle ? 1200 : 0) + (state.nitro ? 950 : 0)) * tuning.filterOpen;
-      this.engineFilter.frequency.setTargetAtTime(Math.min(7600, filterFreq), now, 0.05);
+      // Dynamic throttle-load tone & PDK shift-cut + starter ducking
+      const startDuck = this._startDuckTimer > 0 ? Math.max(0.18, 1.0 - (this._startDuckTimer / 0.85) * 0.82) : 1.0;
+      const shiftCut = this._shiftDipTimer > 0 ? 0.72 : 1.0;
+      const throttleFrac = state.throttle ? 1.0 : 0.0;
+      const loadMix = Math.min(1.0, r * 0.75 + throttleFrac * 0.35 + (state.nitro ? 0.15 : 0));
+      const filterFreq = tuning.filterMin + (tuning.filterMax - tuning.filterMin) * loadMix;
+      this.engineFilter.frequency.setTargetAtTime(filterFreq, now, 0.045);
 
-      const masterEngVol = (0.35 + (state.throttle ? 0.15 : 0.02) + r * 0.14) * tuning.bodyGain * startDuck;
-      this.engineGain.gain.setTargetAtTime(masterEngVol, now, 0.05);
-      this.intakeGain.gain.setTargetAtTime(state.throttle ? 0.02 + spd * 0.055 : spd * 0.02, now, 0.06);
+      const masterEngVol = (0.31 + throttleFrac * 0.17 + r * 0.16) * tuning.bodyGain * startDuck * shiftCut;
+      this.engineGain.gain.setTargetAtTime(masterEngVol, now, 0.045);
+      this.intakeGain.gain.setTargetAtTime(state.throttle ? 0.012 + spd * 0.035 : spd * 0.015, now, 0.06);
 
-      // Nitro turbo spool (filtered pressurized air + subtle turbine whistle)
-      this.turboNoiseFilter.frequency.setTargetAtTime(2100 + r * 2400, now, 0.06);
-      this.turboNoiseGain.gain.setTargetAtTime(state.nitro ? 0.065 : 0, now, 0.06);
+      // Nitro pressurized air rush (only whistle on turbo cars)
+      this.turboNoiseFilter.frequency.setTargetAtTime(2000 + r * 2200, now, 0.06);
+      this.turboNoiseGain.gain.setTargetAtTime(state.nitro ? 0.055 : 0, now, 0.06);
       this.turboOsc.frequency.setTargetAtTime(1900 + r * 1850, now, 0.06);
-      this.turboGain.gain.setTargetAtTime(state.nitro ? 0.018 : 0, now, 0.06);
+      this.turboGain.gain.setTargetAtTime(state.nitro && tuning.turboWhistle ? 0.016 : 0, now, 0.06);
 
       const driftAmt = Math.min(1, state.driftSlip);
       this.screechGain.gain.setTargetAtTime(driftAmt * 0.2, now, 0.03);
@@ -1066,6 +1188,7 @@ export class AudioEngine {
       this._prevThrottle = false;
       this._prevNitro = false;
       this._rpm = 0.08;
+      this._rpmValue = 900;
       this.engineGain.gain.setTargetAtTime(0, now, 0.08);
       this._fallbackGain.gain.setTargetAtTime(0, now, 0.08);
       this.intakeGain.gain.setTargetAtTime(0, now, 0.08);
