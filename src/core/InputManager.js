@@ -230,6 +230,7 @@ export class InputManager {
           { id: 'gas', label: 'GAZ', cls: 'accent', holdKey: 'gas' },
           { id: 'drift', label: 'DRİFT', cls: '', holdKey: 'drift' },
           { id: 'brake', label: 'FREN', cls: 'danger', holdKey: 'brake' },
+          { id: 'exhaust', label: 'EGZOZ', cls: '', tapCode: 'KeyG' },
           { id: 'horn', label: 'KORNA', cls: '', holdKey: 'horn' },
           { id: 'exit', label: 'İN [F]', cls: '', tapCode: 'KeyF' }
         ]

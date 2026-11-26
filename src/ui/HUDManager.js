@@ -1,4 +1,5 @@
 import { WEAPONS } from '../gameplay/WeaponSystem.js';
+import { ENGINE_SOUND_PROFILES } from '../core/AudioEngine.js';
 
 /**
  * GTA-style HUD controller:
@@ -48,6 +49,10 @@ export class HUDManager {
     this._weaponSlots = [];
     this.onWeaponSelect = null;
 
+    this.engineBtnRowEl = document.getElementById('engine-btn-row');
+    this._engineButtons = [];
+    this.onEngineSelect = null;
+
     this.promptEl = document.getElementById('interaction-prompt');
     this.toastEl = document.getElementById('toast-banner');
     this._toastTimer = 0;
@@ -55,6 +60,26 @@ export class HUDManager {
 
     this._initBindings();
     this._initWeaponBar();
+    this._initEngineSelector();
+  }
+
+  _initEngineSelector() {
+    if (!this.engineBtnRowEl) return;
+    this.engineBtnRowEl.innerHTML = '';
+    this._engineButtons = ENGINE_SOUND_PROFILES.map((profile) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `engine-btn${profile.id === this.audio?.activeEngineProfile ? ' active' : ''}`;
+      btn.textContent = profile.shortLabel;
+      btn.title = `${profile.fullName} [G]`;
+      btn.dataset.profileId = profile.id;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this.onEngineSelect) this.onEngineSelect(profile.id);
+      });
+      this.engineBtnRowEl.appendChild(btn);
+      return btn;
+    });
   }
 
   _initWeaponBar() {
@@ -225,6 +250,10 @@ export class HUDManager {
           const hpPct = Math.max(0, Math.min(100, Math.round((car.hp / car.maxHp) * 100)));
           this.carHpFillEl.style.width = `${hpPct}%`;
           this.carHpFillEl.style.backgroundColor = hpPct > 55 ? '#6df99d' : hpPct > 28 ? '#ffbe3b' : '#ff3b5c';
+        }
+        for (let i = 0; i < this._engineButtons.length; i++) {
+          const btn = this._engineButtons[i];
+          btn.classList.toggle('active', btn.dataset.profileId === state.engineProfile);
         }
       } else {
         this.speedoCard.classList.remove('visible');

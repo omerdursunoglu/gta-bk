@@ -442,6 +442,63 @@
       transition: width 0.12s linear, background-color 0.2s ease;
     }
 
+    .engine-selector {
+      pointer-events: auto;
+      margin-top: 8px;
+      padding-top: 7px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .engine-selector-label {
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #9ba7c6;
+      margin-bottom: 5px;
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .engine-selector-label kbd {
+      background: rgba(255, 255, 255, 0.14);
+      color: var(--vice-gold);
+      padding: 0 4px;
+      border-radius: 3px;
+      font-family: inherit;
+    }
+
+    .engine-btn-row {
+      display: flex;
+      gap: 4px;
+    }
+
+    .engine-btn {
+      flex: 1;
+      padding: 4px 6px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: #c2cce6;
+      font-size: 10px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.14s ease;
+      white-space: nowrap;
+    }
+
+    .engine-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      color: #fff;
+    }
+
+    .engine-btn.active {
+      border-color: var(--vice-pink);
+      background: rgba(255, 79, 216, 0.22);
+      color: #fff;
+      box-shadow: 0 0 12px rgba(255, 79, 216, 0.35);
+    }
+
     .hud-bottom-left {
       position: absolute;
       bottom: max(14px, env(safe-area-inset-bottom));
@@ -808,6 +865,13 @@
         <div class="car-hp-track">
           <div id="car-hp-fill" class="car-hp-fill"></div>
         </div>
+        <div id="engine-selector" class="engine-selector">
+          <div class="engine-selector-label">
+            <span>MOTOR SESİ</span>
+            <kbd>G</kbd>
+          </div>
+          <div id="engine-btn-row" class="engine-btn-row"></div>
+        </div>
       </div>
     </div>
 
@@ -819,6 +883,7 @@
       <div class="key-hint"><kbd>Shift</kbd>Koş / Nitro</div>
       <div class="key-hint"><kbd>Space</kbd>Zıpla / Drift</div>
       <div class="key-hint"><kbd>F</kbd>Bin/İn</div>
+      <div class="key-hint"><kbd>G</kbd>Motor Sesi</div>
       <div class="key-hint"><kbd>H</kbd>Korna</div>
       <div class="key-hint"><kbd>C</kbd>Kamera</div>
       <div class="key-hint"><kbd>V</kbd>Gün/Hava</div>

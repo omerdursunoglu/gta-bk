@@ -78,6 +78,13 @@ async function bootstrap() {
     weaponSystem.selectWeapon(idx);
     hud.showToast(`Silah: ${weaponSystem.getActiveWeapon().name}`);
   };
+  hud.onEngineSelect = (profileId) => {
+    audio.unlock();
+    const profile = audio.setEngineProfile(profileId, true);
+    if (profile) {
+      hud.showToast(`Motor Sesi: ${profile.fullName}`);
+    }
+  };
 
   setProgress(86, 'HDRI yansımaları ve GPU shader ön derlemesi yapılıyor...');
   atmosphere.update(0.016, player.position);
@@ -159,6 +166,13 @@ async function bootstrap() {
       weaponSystem.cycleWeapon(1);
       hud.showToast(`Silah: ${weaponSystem.getActiveWeapon().name}`);
     }
+    if (player.inVehicle && input.consumeJustPressed('KeyG')) {
+      audio.unlock();
+      const profile = audio.cycleEngineProfile();
+      if (profile) {
+        hud.showToast(`Motor Sesi: ${profile.fullName}`);
+      }
+    }
 
     // Enter / Exit Vehicle [F]
     const nearestCar = !player.inVehicle ? vehicleManager.findNearestVehicle(player.position, 4.6) : null;
@@ -175,7 +189,7 @@ async function bootstrap() {
         const wasAI = nearestCar.isAI;
         player.enterVehicle(nearestCar);
         vehicleManager.setPlayerVehicle(nearestCar);
-        audio.playEngineStart(nearestCar.type);
+        audio.playEngineStart();
         input.setTouchMode('vehicle');
 
         if (nearestCar.isPolice) {
@@ -239,7 +253,8 @@ async function bootstrap() {
       roomName: !player.inVehicle ? landmark.getInteriorRoomName(player.position) : null,
       vehicles: vehicleManager.vehicles,
       waypoint: missionSystem.getWaypointForMinimap(),
-      cameraYaw: camRig.yaw
+      cameraYaw: camRig.yaw,
+      engineProfile: audio.activeEngineProfile
     });
 
     engine.updatePerformance(rawDt);
