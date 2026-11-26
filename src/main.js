@@ -175,6 +175,7 @@ async function bootstrap() {
         const wasAI = nearestCar.isAI;
         player.enterVehicle(nearestCar);
         vehicleManager.setPlayerVehicle(nearestCar);
+        audio.playEngineStart(nearestCar.type);
         input.setTouchMode('vehicle');
 
         if (nearestCar.isPolice) {
@@ -214,6 +215,7 @@ async function bootstrap() {
     const pCar = player.inVehicle;
     audio.update(dt, {
       inVehicle: !!pCar,
+      vehicleType: pCar ? pCar.type : null,
       speedRatio: pCar ? Math.abs(pCar.forwardSpeed) / pCar.spec.maxSpeed : 0,
       throttle: pCar ? Math.abs(input.getAxis().y) > 0.1 : false,
       nitro: pCar ? pCar.nitroActive : false,
