@@ -1,0 +1,18 @@
+{
+  "name": "gta-baki",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "GTA 6 style open-world WebGPU/WebGL2 browser game centered around Baki Binasi",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "vite": "8.4.0"
+  }
+}

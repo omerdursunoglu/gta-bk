@@ -1,0 +1,251 @@
+import { Engine } from './core/Engine.js';
+import { Atmosphere } from './core/Atmosphere.js';
+import { InputManager } from './core/InputManager.js';
+import { AudioEngine } from './core/AudioEngine.js';
+import { createProceduralTextureLibrary } from './graphics/ProceduralTextures.js';
+import { WorldGrid } from './world/WorldGrid.js';
+import { buildBakiLandmark } from './world/BakiLandmark.js';
+import { buildOpenWorldCity } from './world/CityBuilder.js';
+import { PlayerController } from './gameplay/PlayerController.js';
+import { SpringArmCamera } from './gameplay/SpringArmCamera.js';
+import { VehicleManager } from './gameplay/VehicleManager.js';
+import { TrafficAI } from './gameplay/TrafficAI.js';
+import { PedestrianAI } from './gameplay/PedestrianAI.js';
+import { WantedSystem } from './gameplay/WantedSystem.js';
+import { MissionSystem } from './gameplay/MissionSystem.js';
+import { WeaponSystem } from './gameplay/WeaponSystem.js';
+import { HUDManager } from './ui/HUDManager.js';
+
+async function bootstrap() {
+  const canvas = document.getElementById('game-canvas');
+  const loadingScreen = document.getElementById('loading-screen');
+  const progressBar = document.getElementById('loading-progress');
+  const statusEl = document.getElementById('loading-status');
+  const enterBtn = document.getElementById('btn-enter-world');
+
+  const setProgress = (pct, msg) => {
+    if (progressBar) progressBar.style.width = `${pct}%`;
+    if (statusEl) statusEl.textContent = msg;
+  };
+
+  const engine = new Engine(canvas);
+  await engine.init(setProgress);
+
+  setProgress(30, 'Prosedürel PBR dokular ve normal haritalar üretiliyor...');
+  const textures = createProceduralTextureLibrary(engine);
+
+  setProgress(44, 'Dinamik atmosfer, gökyüzü ve HDRI ışıklandırma kuruluyor...');
+  const atmosphere = new Atmosphere(engine);
+
+  setProgress(56, 'BAKİ BİNASI mimarisi ve açık dünya şehri inşa ediliyor...');
+  const worldGrid = new WorldGrid();
+  const landmark = buildBakiLandmark(engine, atmosphere, textures, worldGrid);
+  engine.scene.add(landmark.group);
+
+  const city = buildOpenWorldCity(engine, atmosphere, textures, worldGrid);
+  engine.scene.add(city.group);
+
+  setProgress(70, 'Karakter, araç fizikleri ve yapay zeka yükleniyor...');
+  const input = new InputManager(canvas);
+  const audio = new AudioEngine();
+  const hud = new HUDManager(engine, atmosphere, audio, worldGrid);
+
+  const player = new PlayerController(engine, worldGrid);
+  const camRig = new SpringArmCamera(engine.camera, worldGrid);
+  const vehicleManager = new VehicleManager(engine, atmosphere, worldGrid, audio);
+  const trafficAI = new TrafficAI(vehicleManager, worldGrid, audio);
+  const pedestrianAI = new PedestrianAI(engine, worldGrid);
+  const wantedSystem = new WantedSystem(vehicleManager, worldGrid, hud);
+  const missionSystem = new MissionSystem(engine, audio, hud);
+  const weaponSystem = new WeaponSystem(engine, worldGrid, vehicleManager, pedestrianAI, wantedSystem, audio, camRig);
+  weaponSystem.attachToPlayer(player);
+  hud.onWeaponSelect = (idx) => {
+    weaponSystem.selectWeapon(idx);
+    hud.showToast(`Silah: ${weaponSystem.getActiveWeapon().name}`);
+  };
+
+  setProgress(86, 'HDRI yansımaları ve GPU shader ön derlemesi yapılıyor...');
+  atmosphere.update(0.016, player.position);
+  atmosphere.bakeEnvironmentNow();
+  await engine.compileShaders();
+
+  setProgress(100, 'Şehir hazır!');
+  if (enterBtn) {
+    enterBtn.style.display = 'block';
+  }
+
+  let started = false;
+  const enterWorld = () => {
+    if (started) return;
+    started = true;
+    audio.unlock();
+    if (loadingScreen) loadingScreen.classList.add('hidden');
+    hud.showToast('BAKİ BİNASI BÖLGESİNE HOŞ GELDİN');
+  };
+
+  if (enterBtn) {
+    enterBtn.addEventListener('click', enterWorld);
+  }
+  window.addEventListener('keydown', (e) => {
+    if (!started && (e.code === 'Enter' || e.code === 'Space')) {
+      enterWorld();
+    }
+  });
+
+  // Collision & Crime callback
+  const handleVehicleCrash = (vA, vB, impactSpeed) => {
+    const pCar = vehicleManager.playerVehicle;
+    if (pCar && (vA === pCar || vB === pCar)) {
+      audio.playCrash(Math.min(1, impactSpeed / 22));
+      camRig.addShake(Math.min(0.45, impactSpeed * 0.015));
+      pedestrianAI.triggerPanicNear(pCar.position, 18);
+
+      const other = vA === pCar ? vB : vA;
+      const hitPolice = !!(other && other.isPolice);
+      if (hitPolice) {
+        wantedSystem.addCrime(1.3, 'POLİS ARACINA ÇARPMA');
+      } else if (other && impactSpeed > 11) {
+        wantedSystem.addCrime(0.7, 'TRAFİK KAZASI');
+      }
+    }
+  };
+
+  let lastTime = performance.now();
+  let totalTime = 0;
+  let running = true;
+
+  const frame = (now) => {
+    if (!running) return;
+    requestAnimationFrame(frame);
+
+    const rawDt = (now - lastTime) * 0.001;
+    lastTime = now;
+    const dt = Math.min(rawDt, 0.05);
+    totalTime += dt;
+
+    // Global action shortcuts
+    if (input.consumeJustPressed('KeyC')) {
+      const modeName = camRig.cycleMode();
+      hud.showToast(`Kamera: ${modeName}`);
+    }
+    if (input.consumeJustPressed('KeyV')) {
+      const p = atmosphere.cyclePreset();
+      hud.showToast(`Atmosfer: ${p.name}`);
+    }
+    if (input.consumeJustPressed('KeyM')) {
+      const on = audio.toggleRadio();
+      hud.updateRadioStatus(on);
+      hud.showToast(on ? 'Vice Synth FM Açıldı' : 'Radyo Kapatıldı');
+    }
+    if (input.consumeJustPressed('KeyN')) {
+      missionSystem.startNextMission();
+    }
+    if (input.consumeJustPressed('KeyQ')) {
+      weaponSystem.cycleWeapon(1);
+      hud.showToast(`Silah: ${weaponSystem.getActiveWeapon().name}`);
+    }
+
+    // Enter / Exit Vehicle [F]
+    const nearestCar = !player.inVehicle ? vehicleManager.findNearestVehicle(player.position, 4.6) : null;
+    if (player.inVehicle) {
+      hud.setPrompt(null);
+      if (input.consumeJustPressed('KeyF')) {
+        player.exitVehicle(vehicleManager);
+        input.setTouchMode('foot');
+      }
+    } else if (nearestCar) {
+      hud.setPrompt(`[F] ${nearestCar.spec.name} — Araca Bin`);
+      if (input.consumeJustPressed('KeyF')) {
+        audio.unlock();
+        const wasAI = nearestCar.isAI;
+        player.enterVehicle(nearestCar);
+        vehicleManager.setPlayerVehicle(nearestCar);
+        input.setTouchMode('vehicle');
+
+        if (nearestCar.isPolice) {
+          wantedSystem.addCrime(2.0, 'POLİS ARACI ÇALMA');
+        } else if (wasAI) {
+          wantedSystem.addCrime(1.0, 'ARAÇ GASPI');
+        }
+      }
+    } else {
+      hud.setPrompt(null);
+    }
+
+    // Horn flag for pedestrian reaction & audio
+    const hornPressed = !!(player.inVehicle && input.isHorn());
+    player._hornPressed = hornPressed;
+
+    // Update World & Gameplay Systems
+    worldGrid.updateTrafficLights(dt);
+    landmark.update(totalTime);
+    city.update(totalTime);
+    atmosphere.update(dt, player.position);
+
+    player.update(dt, input, camRig.yaw, vehicleManager);
+    weaponSystem.update(dt, input, player, camRig.yaw, camRig.pitch);
+    vehicleManager.update(dt, totalTime, input, handleVehicleCrash);
+    trafficAI.update(dt, player, handleVehicleCrash);
+    pedestrianAI.update(dt, player, vehicleManager, () => {
+      audio.playCrash(0.45);
+      wantedSystem.addCrime(1.1, 'YAYAYA ÇARPMA');
+    });
+    wantedSystem.update(dt, player, handleVehicleCrash);
+    const missionInfo = missionSystem.update(dt, totalTime, player);
+
+    camRig.update(dt, input, player);
+
+    // Update Web Audio API
+    const pCar = player.inVehicle;
+    audio.update(dt, {
+      inVehicle: !!pCar,
+      speedRatio: pCar ? Math.abs(pCar.forwardSpeed) / pCar.spec.maxSpeed : 0,
+      throttle: pCar ? Math.abs(input.getAxis().y) > 0.1 : false,
+      nitro: pCar ? pCar.nitroActive : false,
+      driftSlip: pCar ? pCar.driftSlip : 0,
+      horn: hornPressed,
+      footSpeed: player.footSpeed,
+      sprinting: player.sprinting,
+      grounded: player.grounded,
+      rainIntensity: atmosphere.rainIntensity,
+      policeProximity: wantedSystem.policeProximity
+    });
+
+    // Update HUD & Minimap
+    hud.update(dt, totalTime, {
+      cash: missionSystem.cash,
+      stars: wantedSystem.stars,
+      policeProximity: wantedSystem.policeProximity,
+      missionInfo,
+      player,
+      weaponSystem,
+      roomName: !player.inVehicle ? landmark.getInteriorRoomName(player.position) : null,
+      vehicles: vehicleManager.vehicles,
+      waypoint: missionSystem.getWaypointForMinimap(),
+      cameraYaw: camRig.yaw
+    });
+
+    engine.updatePerformance(dt);
+    engine.render();
+    input.endFrame();
+  };
+
+  requestAnimationFrame(frame);
+
+  // Clean disposal against memory leaks
+  window.addEventListener('beforeunload', () => {
+    running = false;
+    input.dispose();
+    audio.dispose();
+    engine.dispose();
+  });
+}
+
+bootstrap().catch((err) => {
+  console.error('GTA Baki Engine startup error:', err);
+  const statusEl = document.getElementById('loading-status');
+  if (statusEl) {
+    statusEl.textContent = `Başlatma hatası: ${err.message || err}`;
+    statusEl.style.color = '#ff6b81';
+  }
+});
