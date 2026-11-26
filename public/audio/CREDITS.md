@@ -8,3 +8,5 @@
   - Derived from *Rover-v8-rr79.ogg* (Collard, Public Domain) and *Mercedes-Benz AMG GT with Fi Exhaust* (FiExhaust, CC BY 3.0) via Wikimedia Commons.
 - **Engine starter crank (`engine_start.wav`)**:
   - Derived from *generic_car_startengine.wav* (OpenGameArt, CC0 1.0 Public Domain).
+- **Police siren loop (`police_siren.wav`)**:
+  - Derived from *WWS_Policecarsiren.ogg* (Wikimedia Commons, CC BY 4.0) — real unmarked police car Martinshorn tone sequence siren (City of Essen police).

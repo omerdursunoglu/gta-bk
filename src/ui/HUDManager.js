@@ -29,6 +29,14 @@ export class HUDManager {
     this.envPill = document.getElementById('env-pill');
     this.radioPill = document.getElementById('radio-pill');
     this.radioStatusEl = document.getElementById('radio-status');
+    this.fullscreenBtn = document.getElementById('btn-fullscreen');
+    this.camMobileBtn = document.getElementById('btn-cam-mobile');
+    this.helpMobileBtn = document.getElementById('btn-help-mobile');
+    this.helpModalEl = document.getElementById('mobile-help-modal');
+    this.helpCloseBtn = document.getElementById('mobile-help-close');
+
+    this.onCameraCycle = null;
+    this.onReloadTap = null;
 
     this.missionTitleEl = document.getElementById('mission-title');
     this.missionDescEl = document.getElementById('mission-desc');
@@ -124,11 +132,115 @@ export class HUDManager {
         this.updateRadioStatus(on);
       });
     }
+
+    if (this.camMobileBtn) {
+      this.camMobileBtn.addEventListener('click', () => {
+        if (this.onCameraCycle) this.onCameraCycle();
+      });
+    }
+
+    if (this.ammoPillEl) {
+      this.ammoPillEl.addEventListener('click', () => {
+        if (this.onReloadTap) this.onReloadTap();
+      });
+    }
+
+    if (this.helpMobileBtn && this.helpModalEl) {
+      this.helpMobileBtn.addEventListener('click', () => {
+        this.helpModalEl.classList.add('visible');
+      });
+      this.helpModalEl.addEventListener('click', (e) => {
+        if (e.target === this.helpModalEl) {
+          this.helpModalEl.classList.remove('visible');
+        }
+      });
+    }
+
+    if (this.helpCloseBtn && this.helpModalEl) {
+      this.helpCloseBtn.addEventListener('click', () => {
+        this.helpModalEl.classList.remove('visible');
+      });
+    }
+
+    if (this.fullscreenBtn) {
+      this.fullscreenBtn.addEventListener('click', () => {
+        this.toggleFullscreen();
+      });
+      const onFsChange = () => {
+        this._syncFullscreenIcon();
+        this.engine.resize();
+        setTimeout(() => this.engine.resize(), 80);
+      };
+      document.addEventListener('fullscreenchange', onFsChange);
+      document.addEventListener('webkitfullscreenchange', onFsChange);
+      this._syncFullscreenIcon();
+    }
+
+    this.updateRadioStatus(this.audio?.radioEnabled || false);
+  }
+
+  _isFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  _syncFullscreenIcon() {
+    if (!this.fullscreenBtn) return;
+    const active = this._isFullscreen();
+    this.fullscreenBtn.classList.toggle('active', active);
+    this.fullscreenBtn.title = active ? 'Tam Ekrandan Çık' : 'Tam Ekran';
+    this.fullscreenBtn.innerHTML = active
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>';
+  }
+
+  async enterFullscreenSafe(silent = true) {
+    if (this._isFullscreen()) return true;
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen;
+    if (!req) {
+      if (!silent) {
+        this.showToast("iPhone Safari'de tam ekran için Paylaş → Ana Ekrana Ekle'yi kullan");
+      }
+      return false;
+    }
+    try {
+      await req.call(el, { navigationUI: 'hide' });
+      if (document.body.classList.contains('is-touch') && screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape').catch(() => {});
+      }
+      return true;
+    } catch (_) {
+      try {
+        await req.call(el);
+        return true;
+      } catch (err) {
+        if (!silent) {
+          this.showToast('Tarayıcı tam ekrana izin vermedi');
+        }
+        return false;
+      }
+    }
+  }
+
+  async toggleFullscreen() {
+    if (this._isFullscreen()) {
+      const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+      if (exit) {
+        try { await exit.call(document); } catch (_) {}
+      }
+    } else {
+      await this.enterFullscreenSafe(false);
+    }
   }
 
   updateRadioStatus(on) {
     if (this.radioStatusEl) {
-      this.radioStatusEl.textContent = on ? 'VICE SYNTH FM: ÇALIYOR [M]' : 'VICE SYNTH FM: KAPALI [M]';
+      const isTouch = document.body.classList.contains('is-touch');
+      if (isTouch) {
+        this.radioStatusEl.textContent = on ? 'FM: AÇIK' : 'FM';
+      } else {
+        this.radioStatusEl.textContent = on ? 'VICE SYNTH FM: ÇALIYOR [M]' : 'VICE SYNTH FM: KAPALI [M]';
+      }
     }
   }
 

@@ -85,6 +85,15 @@ async function bootstrap() {
       hud.showToast(`Motor Sesi: ${profile.fullName}`);
     }
   };
+  hud.onCameraCycle = () => {
+    const modeName = camRig.cycleMode();
+    hud.showToast(`Kamera: ${modeName}`);
+  };
+  hud.onReloadTap = () => {
+    if (!player.inVehicle) {
+      weaponSystem.reload();
+    }
+  };
 
   setProgress(86, 'HDRI yansımaları ve GPU shader ön derlemesi yapılıyor...');
   atmosphere.update(0.016, player.position);
@@ -101,6 +110,10 @@ async function bootstrap() {
     if (started) return;
     started = true;
     audio.unlock();
+    if (input.isTouchDevice) {
+      hud.enterFullscreenSafe(true);
+      hud.updateRadioStatus(audio.radioEnabled);
+    }
     if (loadingScreen) loadingScreen.classList.add('hidden');
     hud.showToast('BAKİ BİNASI BÖLGESİNE HOŞ GELDİN');
   };
@@ -176,6 +189,10 @@ async function bootstrap() {
 
     // Enter / Exit Vehicle [F]
     const nearestCar = !player.inVehicle ? vehicleManager.findNearestVehicle(player.position, 4.6) : null;
+    input.setNearVehicle(!!nearestCar);
+    if (!player.inVehicle) {
+      input.setMobileWeaponLabel(weaponSystem.getActiveWeapon().shortName);
+    }
     if (player.inVehicle) {
       hud.setPrompt(null);
       if (input.consumeJustPressed('KeyF')) {
@@ -183,7 +200,7 @@ async function bootstrap() {
         input.setTouchMode('foot');
       }
     } else if (nearestCar) {
-      hud.setPrompt(`[F] ${nearestCar.spec.name} — Araca Bin`);
+      hud.setPrompt(input.isTouchDevice ? `${nearestCar.spec.name} — Araca Bin` : `[F] ${nearestCar.spec.name} — Araca Bin`);
       if (input.consumeJustPressed('KeyF')) {
         audio.unlock();
         const wasAI = nearestCar.isAI;
@@ -227,6 +244,13 @@ async function bootstrap() {
 
     // Update Web Audio API
     const pCar = player.inVehicle;
+    if (pCar && pCar.isPolice) {
+      pCar.sirenActive = hornPressed;
+    }
+    const effectivePoliceProximity = Math.max(
+      wantedSystem.policeProximity,
+      (pCar && pCar.isPolice && hornPressed) ? 0.85 : 0
+    );
     audio.update(dt, {
       inVehicle: !!pCar,
       vehicleType: pCar ? pCar.type : null,
@@ -234,12 +258,12 @@ async function bootstrap() {
       throttle: pCar ? Math.abs(input.getAxis().y) > 0.1 : false,
       nitro: pCar ? pCar.nitroActive : false,
       driftSlip: pCar ? pCar.driftSlip : 0,
-      horn: hornPressed,
+      horn: hornPressed && !(pCar && pCar.isPolice),
       footSpeed: player.footSpeed,
       sprinting: player.sprinting,
       grounded: player.grounded,
       rainIntensity: atmosphere.rainIntensity,
-      policeProximity: wantedSystem.policeProximity
+      policeProximity: effectivePoliceProximity
     });
 
     // Update HUD & Minimap

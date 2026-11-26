@@ -41,6 +41,10 @@ export class InputManager {
     this._camLastX = 0;
     this._camLastY = 0;
     this._currentTouchMode = null;
+    this._nearVehicle = false;
+    this._enterBtnEl = null;
+    this._weaponLabelEl = null;
+    this._activeWeaponShort = 'SİLAH';
 
     this._boundEvents = [];
     this._initKeyboardAndMouse();
@@ -126,6 +130,7 @@ export class InputManager {
 
     const activateTouchUI = () => {
       this.isTouchDevice = true;
+      document.body.classList.add('is-touch');
       if (touchOverlay) touchOverlay.classList.add('active');
     };
 
@@ -216,62 +221,127 @@ export class InputManager {
     this.setTouchMode('foot');
   }
 
+  setNearVehicle(near) {
+    const next = !!near;
+    if (this._nearVehicle === next) return;
+    this._nearVehicle = next;
+    if (this._enterBtnEl) {
+      this._enterBtnEl.classList.toggle('ctx-hidden', !next);
+    }
+  }
+
+  setMobileWeaponLabel(shortName) {
+    if (!shortName || this._activeWeaponShort === shortName) return;
+    this._activeWeaponShort = shortName;
+    if (this._weaponLabelEl) {
+      this._weaponLabelEl.textContent = shortName;
+    }
+  }
+
+  _buildTouchButton(def) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = `touch-btn-${def.id}`;
+    btn.className = `touch-btn ${def.cls || ''}`.trim();
+    btn.setAttribute('aria-label', def.label);
+    btn.innerHTML = `${def.icon}<span class="touch-btn-label">${def.label}</span>`;
+
+    if (def.id === 'weapon') {
+      this._weaponLabelEl = btn.querySelector('.touch-btn-label');
+      if (this._activeWeaponShort) {
+        this._weaponLabelEl.textContent = this._activeWeaponShort;
+      }
+    }
+    if (def.id === 'enter') {
+      this._enterBtnEl = btn;
+      btn.classList.toggle('ctx-hidden', !this._nearVehicle);
+    }
+
+    if (def.holdKey) {
+      btn.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        this.touchButtons[def.holdKey] = true;
+        btn.classList.add('pressed');
+      }, { passive: false });
+      const release = (e) => {
+        e.preventDefault();
+        this.touchButtons[def.holdKey] = false;
+        btn.classList.remove('pressed');
+      };
+      btn.addEventListener('touchend', release, { passive: false });
+      btn.addEventListener('touchcancel', release, { passive: false });
+    } else if (def.tapCode) {
+      btn.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        this.justPressed.add(def.tapCode);
+        btn.classList.add('pressed');
+      }, { passive: false });
+      const releaseTap = () => btn.classList.remove('pressed');
+      btn.addEventListener('touchend', releaseTap);
+      btn.addEventListener('touchcancel', releaseTap);
+    }
+    return btn;
+  }
+
   setTouchMode(mode) {
     if (this._currentTouchMode === mode) return;
     this._currentTouchMode = mode;
 
+    // Reset held touch buttons on mode switch so gas/fire don't stick
+    for (const k of Object.keys(this.touchButtons)) {
+      this.touchButtons[k] = false;
+    }
+
     const container = document.getElementById('touch-buttons');
     if (!container) return;
     container.innerHTML = '';
+    container.dataset.mode = mode;
+    this._enterBtnEl = null;
+    this._weaponLabelEl = null;
 
-    const defs = mode === 'vehicle'
-      ? [
-          { id: 'nitro', label: 'NİTRO', cls: 'accent', holdKey: 'nitro' },
-          { id: 'gas', label: 'GAZ', cls: 'accent', holdKey: 'gas' },
-          { id: 'drift', label: 'DRİFT', cls: '', holdKey: 'drift' },
-          { id: 'brake', label: 'FREN', cls: 'danger', holdKey: 'brake' },
-          { id: 'exhaust', label: 'EGZOZ', cls: '', tapCode: 'KeyG' },
-          { id: 'horn', label: 'KORNA', cls: '', holdKey: 'horn' },
-          { id: 'exit', label: 'İN [F]', cls: '', tapCode: 'KeyF' }
-        ]
-      : [
-          { id: 'fire', label: 'ATEŞ', cls: 'danger', holdKey: 'fire' },
-          { id: 'weapon', label: 'SİLAH', cls: 'accent', tapCode: 'KeyQ' },
-          { id: 'sprint', label: 'KOŞ', cls: 'accent', holdKey: 'sprint' },
-          { id: 'jump', label: 'ZIPLA', cls: '', holdKey: 'jump' },
-          { id: 'cam', label: 'KAMERA', cls: '', tapCode: 'KeyC' },
-          { id: 'enter', label: 'BİN [F]', cls: 'accent', tapCode: 'KeyF' }
-        ];
+    const icons = {
+      fire: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>',
+      jump: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+      weapon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17l6-6 4 4 6-8"/><path d="M15 7h5v5"/></svg>',
+      enter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14v-5l-2-5H7L5 12v5z"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg>',
+      gas: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
+      brake: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
+      nitro: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+      drift: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18c4-9 12-9 16 0"/><path d="M16 6l4 3-3 4"/></svg>',
+      exit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>',
+      horn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>',
+      exhaust: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>'
+    };
 
-    for (const def of defs) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `touch-btn ${def.cls}`;
-      btn.textContent = def.label;
+    if (mode === 'vehicle') {
+      const utilRow = document.createElement('div');
+      utilRow.className = 'touch-util-row';
+      [
+        { id: 'exhaust', label: 'EGZOZ', cls: 'touch-mini-pill', icon: icons.exhaust, tapCode: 'KeyG' },
+        { id: 'horn', label: 'KORNA', cls: 'touch-mini-pill', icon: icons.horn, holdKey: 'horn' },
+        { id: 'exit', label: 'İN', cls: 'touch-mini-pill accent', icon: icons.exit, tapCode: 'KeyF' }
+      ].forEach((d) => utilRow.appendChild(this._buildTouchButton(d)));
+      container.appendChild(utilRow);
 
-      if (def.holdKey) {
-        btn.addEventListener('touchstart', (e) => {
-          e.preventDefault();
-          this.touchButtons[def.holdKey] = true;
-          btn.classList.add('pressed');
-        }, { passive: false });
-        const release = (e) => {
-          e.preventDefault();
-          this.touchButtons[def.holdKey] = false;
-          btn.classList.remove('pressed');
-        };
-        btn.addEventListener('touchend', release, { passive: false });
-        btn.addEventListener('touchcancel', release);
-      } else if (def.tapCode) {
-        btn.addEventListener('touchstart', (e) => {
-          e.preventDefault();
-          this.justPressed.add(def.tapCode);
-          btn.classList.add('pressed');
-        }, { passive: false });
-        btn.addEventListener('touchend', () => btn.classList.remove('pressed'));
-      }
-
-      container.appendChild(btn);
+      const driveGrid = document.createElement('div');
+      driveGrid.className = 'touch-drive-grid';
+      [
+        { id: 'drift', label: 'DRİFT', cls: 'touch-sm', icon: icons.drift, holdKey: 'drift' },
+        { id: 'nitro', label: 'NİTRO', cls: 'touch-sm accent', icon: icons.nitro, holdKey: 'nitro' },
+        { id: 'brake', label: 'FREN', cls: 'touch-md danger', icon: icons.brake, holdKey: 'brake' },
+        { id: 'gas', label: 'GAZ', cls: 'touch-lg emerald', icon: icons.gas, holdKey: 'gas' }
+      ].forEach((d) => driveGrid.appendChild(this._buildTouchButton(d)));
+      container.appendChild(driveGrid);
+    } else {
+      const footGrid = document.createElement('div');
+      footGrid.className = 'touch-foot-grid';
+      [
+        { id: 'enter', label: 'BİN', cls: 'touch-ctx-pill accent', icon: icons.enter, tapCode: 'KeyF' },
+        { id: 'jump', label: 'ZIPLA', cls: 'touch-sm', icon: icons.jump, holdKey: 'jump' },
+        { id: 'weapon', label: 'SİLAH', cls: 'touch-sm accent', icon: icons.weapon, tapCode: 'KeyQ' },
+        { id: 'fire', label: 'ATEŞ', cls: 'touch-lg danger', icon: icons.fire, holdKey: 'fire' }
+      ].forEach((d) => footGrid.appendChild(this._buildTouchButton(d)));
+      container.appendChild(footGrid);
     }
   }
 

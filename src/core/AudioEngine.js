@@ -107,8 +107,14 @@ export class AudioEngine {
     this.hornOsc2 = null;
     this.hornGain = null;
 
-    this.sirenOsc = null;
+    this.sirenSrc = null;
+    this.sirenBuffer = null;
+    this.sirenFilter = null;
     this.sirenGain = null;
+    this._sirenLoaded = false;
+    this._sirenFailed = false;
+    this._sirenFallbackOsc = null;
+    this._sirenFallbackGain = null;
 
     this.rainGain = null;
     this.noiseBuffer = null;
@@ -168,6 +174,7 @@ export class AudioEngine {
     this._setupScreechNodes();
     this._setupHornNodes();
     this._setupSirenNodes();
+    this._loadSirenSample();
     this._setupRainNodes();
 
     this.initialized = true;
@@ -600,23 +607,54 @@ export class AudioEngine {
   }
 
   _setupSirenNodes() {
-    this.sirenOsc = this.ctx.createOscillator();
-    this.sirenOsc.type = 'sawtooth';
-    this.sirenOsc.frequency.value = 660;
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.value = 1150;
-    filter.Q.value = 1.8;
+    this.sirenFilter = this.ctx.createBiquadFilter();
+    this.sirenFilter.type = 'lowpass';
+    this.sirenFilter.frequency.value = 3200;
+    this.sirenFilter.Q.value = 0.7;
 
     this.sirenGain = this.ctx.createGain();
     this.sirenGain.gain.value = 0;
 
-    this.sirenOsc.connect(filter);
-    filter.connect(this.sirenGain);
+    this.sirenFilter.connect(this.sirenGain);
     this.sirenGain.connect(this.masterGain);
     this.sirenGain.connect(this.reverbSend);
-    this.sirenOsc.start();
+
+    // Fallback oscillator (only engaged if real police_siren.wav fails to load)
+    this._sirenFallbackOsc = this.ctx.createOscillator();
+    this._sirenFallbackOsc.type = 'sawtooth';
+    this._sirenFallbackOsc.frequency.value = 660;
+    const fbFilter = this.ctx.createBiquadFilter();
+    fbFilter.type = 'bandpass';
+    fbFilter.frequency.value = 1150;
+    fbFilter.Q.value = 1.8;
+    this._sirenFallbackGain = this.ctx.createGain();
+    this._sirenFallbackGain.gain.value = 0;
+    this._sirenFallbackOsc.connect(fbFilter);
+    fbFilter.connect(this._sirenFallbackGain);
+    this._sirenFallbackGain.connect(this.masterGain);
+    this._sirenFallbackOsc.start();
+  }
+
+  async _loadSirenSample() {
+    if (this._sirenLoaded || !this.ctx) return;
+    try {
+      const res = await fetch('./audio/police_siren.wav');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const arr = await res.arrayBuffer();
+      this.sirenBuffer = await this.ctx.decodeAudioData(arr);
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.sirenBuffer;
+      src.loop = true;
+      src.playbackRate.value = 1.0;
+      src.connect(this.sirenFilter);
+      src.start(this.ctx.currentTime, Math.random() * Math.min(2.0, this.sirenBuffer.duration * 0.5));
+      this.sirenSrc = src;
+      this._sirenLoaded = true;
+    } catch (err) {
+      console.warn('Real police siren sample load failed, using fallback:', err);
+      this._sirenFailed = true;
+    }
   }
 
   _setupRainNodes() {
@@ -1046,11 +1084,20 @@ export class AudioEngine {
     }
 
     if (state.policeProximity > 0.02) {
-      const wail = 670 + Math.sin(now * 6.4) * 235;
-      this.sirenOsc.frequency.setTargetAtTime(wail, now, 0.02);
-      this.sirenGain.gain.setTargetAtTime(state.policeProximity * 0.14, now, 0.08);
+      const prox = Math.min(1, state.policeProximity);
+      if (this._sirenLoaded && this.sirenSrc) {
+        this.sirenFilter.frequency.setTargetAtTime(1100 + prox * 4900, now, 0.06);
+        this.sirenSrc.playbackRate.setTargetAtTime(0.985 + prox * 0.03, now, 0.08);
+        this.sirenGain.gain.setTargetAtTime(prox * 0.36, now, 0.08);
+        if (this._sirenFallbackGain) this._sirenFallbackGain.gain.setTargetAtTime(0, now, 0.05);
+      } else if (this._sirenFailed && this._sirenFallbackOsc) {
+        const wail = 670 + Math.sin(now * 6.4) * 235;
+        this._sirenFallbackOsc.frequency.setTargetAtTime(wail, now, 0.02);
+        this._sirenFallbackGain.gain.setTargetAtTime(prox * 0.14, now, 0.08);
+      }
     } else {
       this.sirenGain.gain.setTargetAtTime(0, now, 0.1);
+      if (this._sirenFallbackGain) this._sirenFallbackGain.gain.setTargetAtTime(0, now, 0.1);
     }
 
     if (this.radioEnabled) {
@@ -1132,6 +1179,11 @@ export class AudioEngine {
   }
 
   dispose() {
+    if (this.sirenSrc) {
+      try { this.sirenSrc.stop(); } catch (_) {}
+      try { this.sirenSrc.disconnect(); } catch (_) {}
+    }
+    this._stopEngineLoops();
     if (this.ctx) {
       this.ctx.close().catch(() => {});
     }
