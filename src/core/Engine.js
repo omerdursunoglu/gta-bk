@@ -206,11 +206,11 @@ export class Engine {
         aoPass.bias.value = 0.03;
         aoPass.samples.value = 10;
 
-        const bloomPass = bloom(scenePassColor, 0.38, 0.44, 1.22);
+        const bloomPass = bloom(scenePassColor, 0.24, 0.32, 1.38);
         pipeline.outputNode = scenePassColor.mul(aoPass.r).add(bloomPass);
       } else {
         const scenePassColor = scenePass.getTextureNode('output');
-        const bloomPass = bloom(scenePassColor, 0.34, 0.4, 1.25);
+        const bloomPass = bloom(scenePassColor, 0.20, 0.28, 1.40);
         pipeline.outputNode = scenePassColor.add(bloomPass);
       }
 

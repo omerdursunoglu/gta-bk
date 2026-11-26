@@ -38,8 +38,10 @@ export class HUDManager {
     this.gearBadgeEl = document.getElementById('gear-badge');
     this.carNameEl = document.getElementById('car-name');
     this.nitroFillEl = document.getElementById('nitro-fill');
+    this.carHpFillEl = document.getElementById('car-hp-fill');
 
     this.crosshairEl = document.getElementById('crosshair');
+    this._hitmarkerTimer = 0;
     this.roomBadgeEl = document.getElementById('room-badge');
     this.ammoPillEl = document.getElementById('ammo-pill');
     this.weaponBarEl = document.getElementById('weapon-bar');
@@ -112,6 +114,13 @@ export class HUDManager {
     this._toastTimer = 3.0;
   }
 
+  triggerHitmarker(isKillOrExplode = false) {
+    if (!this.crosshairEl) return;
+    this._hitmarkerTimer = isKillOrExplode ? 0.18 : 0.11;
+    this.crosshairEl.classList.remove('hit', 'kill');
+    this.crosshairEl.classList.add(isKillOrExplode ? 'kill' : 'hit');
+  }
+
   setPrompt(text) {
     if (!this.promptEl) return;
     if (text) {
@@ -127,6 +136,13 @@ export class HUDManager {
       this._toastTimer -= dt;
       if (this._toastTimer <= 0 && this.toastEl) {
         this.toastEl.classList.remove('visible');
+      }
+    }
+
+    if (this._hitmarkerTimer > 0) {
+      this._hitmarkerTimer -= dt;
+      if (this._hitmarkerTimer <= 0 && this.crosshairEl) {
+        this.crosshairEl.classList.remove('hit', 'kill');
       }
     }
 
@@ -205,6 +221,11 @@ export class HUDManager {
         this.carNameEl.textContent = car.spec.name;
         this.gearBadgeEl.textContent = car.reversing ? 'R' : kmh < 2 ? 'N' : Math.min(5, 1 + Math.floor(kmh / 32));
         this.nitroFillEl.style.width = `${Math.round(car.nitro * 100)}%`;
+        if (this.carHpFillEl) {
+          const hpPct = Math.max(0, Math.min(100, Math.round((car.hp / car.maxHp) * 100)));
+          this.carHpFillEl.style.width = `${hpPct}%`;
+          this.carHpFillEl.style.backgroundColor = hpPct > 55 ? '#6df99d' : hpPct > 28 ? '#ffbe3b' : '#ff3b5c';
+        }
       } else {
         this.speedoCard.classList.remove('visible');
       }
@@ -281,7 +302,10 @@ export class HUDManager {
       const vy = toY(v.position.z);
       if (Math.hypot(vx, vy) > half + 10) continue;
 
-      if (v.isPolice && v.sirenActive) {
+      if (v.isDestroyed) {
+        ctx.fillStyle = '#3b404c';
+        ctx.fillRect(vx - 2, vy - 2, 4, 4);
+      } else if (v.isPolice && v.sirenActive) {
         ctx.fillStyle = Math.floor(performance.now() * 0.01) % 2 === 0 ? '#ff3b5c' : '#24e8ff';
         ctx.beginPath();
         ctx.arc(vx, vy, 4.2, 0, Math.PI * 2);

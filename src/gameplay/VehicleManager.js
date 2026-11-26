@@ -12,6 +12,7 @@ export const VEHICLE_SPECS = {
     grip: 7.4,
     driftGrip: 2.3,
     mass: 1.0,
+    maxHp: 140,
     palette: [0xff2e63, 0x00d9ff, 0xffbe2b, 0x9b5de5, 0xf7f7f7]
   },
   sedan: {
@@ -25,6 +26,7 @@ export const VEHICLE_SPECS = {
     grip: 8.2,
     driftGrip: 2.7,
     mass: 1.2,
+    maxHp: 165,
     palette: [0x2a528a, 0x8a95a5, 0x1e242b, 0xb83834, 0xdad5ca]
   },
   suv: {
@@ -38,6 +40,7 @@ export const VEHICLE_SPECS = {
     grip: 8.6,
     driftGrip: 3.1,
     mass: 1.65,
+    maxHp: 230,
     palette: [0x243b2c, 0x454a54, 0xd1cab8, 0x6b3228, 0x161922]
   },
   police: {
@@ -51,13 +54,15 @@ export const VEHICLE_SPECS = {
     grip: 8.5,
     driftGrip: 2.5,
     mass: 1.4,
+    maxHp: 205,
     palette: [0x111521]
   }
 };
 
 /**
  * Manages all drivable, parked, traffic, and police vehicles,
- * including suspension physics, working lights, drift skid marks, and collision sparks.
+ * including suspension physics, working lights, drift skid marks, collision sparks,
+ * damage states (smoke/fire), and explosive destruction.
  */
 export class VehicleManager {
   constructor(engine, atmosphere, worldGrid, audioEngine) {
@@ -69,10 +74,13 @@ export class VehicleManager {
     this.vehicles = [];
     this.playerVehicle = null;
     this.playerHeadlight = null;
+    this.onExplodeCallback = null;
+    this._nextVehicleId = 1;
 
     this._initSharedAssets();
     this._initSkidPool();
     this._initSparkPool();
+    this._initSmokeFirePools();
     this._spawnInitialParkedFleet();
   }
 
@@ -155,6 +163,88 @@ export class VehicleManager {
     }
   }
 
+  _initSmokeFirePools() {
+    const track = (r) => this.engine.trackDisposable(r);
+    const dummy = new THREE.Object3D();
+    dummy.scale.set(0, 0, 0);
+    dummy.updateMatrix();
+
+    // Smoke puffs pool
+    this.maxSmoke = 110;
+    this.smokes = [];
+    const smokeGeo = track(new THREE.SphereGeometry(0.45, 7, 6));
+    const smokeMat = track(new THREE.MeshBasicMaterial({
+      color: 0x262930,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false
+    }));
+    this.smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, this.maxSmoke);
+    this.smokeMesh.frustumCulled = false;
+    for (let i = 0; i < this.maxSmoke; i++) {
+      this.smokeMesh.setMatrixAt(i, dummy.matrix);
+      this.smokes.push({ active: false, life: 0, maxLife: 1, pos: new THREE.Vector3(), vel: new THREE.Vector3(), baseScale: 1 });
+    }
+    this.engine.scene.add(this.smokeMesh);
+
+    // Engine fire flames pool
+    this.maxFire = 70;
+    this.fires = [];
+    const fireGeo = track(new THREE.SphereGeometry(0.32, 7, 6));
+    const fireMat = track(new THREE.MeshBasicMaterial({
+      color: 0xff7315
+    }));
+    this.fireMesh = new THREE.InstancedMesh(fireGeo, fireMat, this.maxFire);
+    this.fireMesh.frustumCulled = false;
+    for (let i = 0; i < this.maxFire; i++) {
+      this.fireMesh.setMatrixAt(i, dummy.matrix);
+      this.fires.push({ active: false, life: 0, maxLife: 0.4, pos: new THREE.Vector3(), vel: new THREE.Vector3(), baseScale: 1 });
+    }
+    this.engine.scene.add(this.fireMesh);
+
+    this._particleDummy = new THREE.Object3D();
+  }
+
+  emitSmoke(pos, count = 2, scale = 1.0, speedY = 2.6) {
+    let spawned = 0;
+    for (let i = 0; i < this.maxSmoke && spawned < count; i++) {
+      const p = this.smokes[i];
+      if (!p.active) {
+        p.active = true;
+        p.maxLife = 0.9 + Math.random() * 0.7;
+        p.life = p.maxLife;
+        p.pos.set(
+          pos.x + (Math.random() - 0.5) * 0.55,
+          pos.y + Math.random() * 0.3,
+          pos.z + (Math.random() - 0.5) * 0.55
+        );
+        p.vel.set((Math.random() - 0.5) * 1.1, speedY + Math.random() * 1.4, (Math.random() - 0.5) * 1.1);
+        p.baseScale = scale * (0.7 + Math.random() * 0.6);
+        spawned++;
+      }
+    }
+  }
+
+  emitFire(pos, count = 2, scale = 1.0) {
+    let spawned = 0;
+    for (let i = 0; i < this.maxFire && spawned < count; i++) {
+      const p = this.fires[i];
+      if (!p.active) {
+        p.active = true;
+        p.maxLife = 0.25 + Math.random() * 0.25;
+        p.life = p.maxLife;
+        p.pos.set(
+          pos.x + (Math.random() - 0.5) * 0.5,
+          pos.y + Math.random() * 0.25,
+          pos.z + (Math.random() - 0.5) * 0.5
+        );
+        p.vel.set((Math.random() - 0.5) * 1.4, 2.8 + Math.random() * 2.4, (Math.random() - 0.5) * 1.4);
+        p.baseScale = scale * (0.75 + Math.random() * 0.65);
+        spawned++;
+      }
+    }
+  }
+
   _spawnInitialParkedFleet() {
     for (let i = 0; i < this.worldGrid.parkingSpots.length; i++) {
       const sp = this.worldGrid.parkingSpots[i];
@@ -209,19 +299,24 @@ export class VehicleManager {
     const cabinH = h - lowerH;
     const cabinZ = type === 'suv' ? -0.25 : -0.15;
 
+    const cabinMat = type === 'police'
+      ? track(new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.25, metalness: 0.3 }))
+      : paintMat;
     const cabin = new THREE.Mesh(
       track(new THREE.BoxGeometry(cabinW, cabinH, cabinLen)),
-      type === 'police' ? track(new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.25, metalness: 0.3 })) : paintMat
+      cabinMat
     );
     cabin.position.set(0, 0.58 + lowerH * 0.5 + cabinH * 0.45, cabinZ);
     cabin.castShadow = true;
     bodyGroup.add(cabin);
 
     // Police white doors contrast
+    let whiteDoorsMat = null;
     if (type === 'police') {
+      whiteDoorsMat = track(new THREE.MeshStandardMaterial({ color: 0xf6f7fb, roughness: 0.3, metalness: 0.2 }));
       const whiteDoors = new THREE.Mesh(
         track(new THREE.BoxGeometry(w + 0.02, lowerH * 0.92, len * 0.46)),
-        track(new THREE.MeshStandardMaterial({ color: 0xf6f7fb, roughness: 0.3, metalness: 0.2 }))
+        whiteDoorsMat
       );
       whiteDoors.position.set(0, 0.58, -0.05);
       bodyGroup.add(whiteDoors);
@@ -309,12 +404,16 @@ export class VehicleManager {
 
     this.engine.scene.add(group);
 
+    const maxHp = spec.maxHp || 165;
     const vehicle = {
-      id: this.vehicles.length + 1,
+      id: this._nextVehicleId++,
       type,
       spec,
       group,
       bodyGroup,
+      paintMat,
+      cabinMat,
+      whiteDoorsMat,
       frontWheelPivots,
       allWheels,
       headMat,
@@ -341,11 +440,108 @@ export class VehicleManager {
       suspPitch: 0,
       suspRoll: 0,
       wheelSpin: 0,
-      skidCooldown: 0
+      skidCooldown: 0,
+      maxHp,
+      hp: maxHp,
+      isBurning: false,
+      isDestroyed: false,
+      chainExplodeTimer: 0,
+      wreckTimer: 0,
+      hopVel: 0,
+      smokeAccum: 0,
+      fireAccum: 0
     };
 
     this.vehicles.push(vehicle);
     return vehicle;
+  }
+
+  /**
+   * Applies bullet or blast damage to a vehicle. Returns true if the hit destroyed it.
+   */
+  damageVehicle(v, amount, hitPos = null, dir = null, delayChain = false) {
+    if (!v || v.isDestroyed) return false;
+
+    v.hp = Math.max(0, v.hp - amount);
+    this.emitSparks(hitPos || v.position, amount >= 60 ? 14 : 6);
+
+    if (dir) {
+      const push = Math.min(8, amount * 0.06);
+      v.velocity.x += dir.x * push;
+      v.velocity.z += dir.z * push;
+      v.suspPitch += 0.045;
+      v.suspRoll += (Math.random() - 0.5) * 0.07;
+    }
+
+    if (v.hp <= 0) {
+      if (delayChain) {
+        v.isBurning = true;
+        if (v.chainExplodeTimer <= 0) {
+          v.chainExplodeTimer = 0.14 + Math.random() * 0.14;
+        }
+        return true;
+      }
+      this.explodeVehicle(v);
+      return true;
+    }
+
+    if (v.hp < v.maxHp * 0.28) {
+      v.isBurning = true;
+    }
+    return false;
+  }
+
+  /**
+   * Immediately detonates a vehicle into a charred, smoking wreck and notifies the explosion handler.
+   */
+  explodeVehicle(v) {
+    if (!v || v.isDestroyed) return;
+
+    v.isDestroyed = true;
+    v.isBurning = false;
+    v.hp = 0;
+    v.chainExplodeTimer = 0;
+    v.isAI = false;
+    v.isParked = false;
+    v.sirenActive = false;
+    v.nitroActive = false;
+    v.forwardSpeed = 0;
+    v.lateralSpeed = 0;
+    v.wreckTimer = 24.0;
+    v.hopVel = 5.4 + Math.random() * 2.2;
+
+    // Charred wreck appearance
+    v.paintMat.color.setHex(0x16171a);
+    v.paintMat.roughness = 0.95;
+    v.paintMat.metalness = 0.1;
+    if ('clearcoat' in v.paintMat) v.paintMat.clearcoat = 0;
+    if (v.cabinMat && v.cabinMat !== v.paintMat) {
+      v.cabinMat.color.setHex(0x1a1b1f);
+      v.cabinMat.roughness = 0.95;
+    }
+    if (v.whiteDoorsMat) {
+      v.whiteDoorsMat.color.setHex(0x1c1d21);
+      v.whiteDoorsMat.roughness = 0.95;
+    }
+
+    v.headMat.emissiveIntensity = 0;
+    v.tailMat.emissiveIntensity = 0;
+    v.revMat.emissiveIntensity = 0;
+    if (v.sirenRedMat) v.sirenRedMat.emissiveIntensity = 0;
+    if (v.sirenBlueMat) v.sirenBlueMat.emissiveIntensity = 0;
+
+    v.bodyGroup.position.y = -0.14;
+    v.bodyGroup.rotation.z = (Math.random() > 0.5 ? 1 : -1) * 0.085;
+    v.bodyGroup.rotation.x = (Math.random() - 0.5) * 0.06;
+
+    const blastPos = new THREE.Vector3(v.position.x, v.position.y + 0.8, v.position.z);
+    this.emitSparks(blastPos, 28);
+    this.emitFire(blastPos, 16, 1.8);
+    this.emitSmoke(blastPos, 14, 1.7, 3.8);
+
+    if (this.onExplodeCallback) {
+      this.onExplodeCallback(v);
+    }
   }
 
   setPlayerVehicle(vehicle) {
@@ -361,6 +557,7 @@ export class VehicleManager {
     let bestDistSq = maxDist * maxDist;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
+      if (v.isDestroyed) continue;
       const dx = v.position.x - pos.x;
       const dz = v.position.z - pos.z;
       const d2 = dx * dx + dz * dz;
@@ -392,6 +589,7 @@ export class VehicleManager {
    * Simulates physics for any actively driven vehicle (player or police/AI pursuit)
    */
   stepVehiclePhysics(v, dt, throttle, steerInput, handbrake, nitroWant, isPlayer, onCrash) {
+    if (v.isDestroyed) return;
     const spec = v.spec;
     const wetPenalty = this.atmosphere.rainIntensity * 0.42;
 
@@ -596,10 +794,97 @@ export class VehicleManager {
       this.playerHeadlight.intensity = 0;
     }
 
-    // Update vehicle lights & police siren strobes across all vehicles
+    // Update vehicle lights, damage smoke/fire, chain explosions, wreck physics, & police siren strobes
     const strobe = Math.sin(time * 18) > 0;
-    for (let i = 0; i < this.vehicles.length; i++) {
+    for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const v = this.vehicles[i];
+
+      if (v.isDestroyed) {
+        // Hop & slide physics for exploded wreck
+        const groundY = (Math.abs(v.position.x) < 37 && v.position.z > -26 && v.position.z < 36) ? 0.18 : 0.06;
+        if (v.position.y > groundY || v.hopVel > 0) {
+          v.hopVel -= 20 * dt;
+          v.position.y += v.hopVel * dt;
+          if (v.position.y <= groundY) {
+            v.position.y = groundY;
+            v.hopVel = v.hopVel < -3 ? -v.hopVel * 0.28 : 0;
+          }
+        }
+        if (v.velocity.lengthSq() > 0.01) {
+          v.position.x += v.velocity.x * dt;
+          v.position.z += v.velocity.z * dt;
+          this.worldGrid.resolveCircleCollision(v.position, v.radius, v.position.y + v.spec.height, v.position.y);
+          v.velocity.multiplyScalar(Math.exp(-3.5 * dt));
+        }
+
+        // Lingering black wreck smoke
+        v.wreckTimer -= dt;
+        if (v.wreckTimer > 6.0) {
+          v.smokeAccum += dt;
+          if (v.smokeAccum >= 0.16) {
+            v.smokeAccum = 0;
+            const hoodPos = new THREE.Vector3(
+              v.position.x + Math.sin(v.yaw) * (v.spec.length * 0.25),
+              v.position.y + 0.9,
+              v.position.z + Math.cos(v.yaw) * (v.spec.length * 0.25)
+            );
+            this.emitSmoke(hoodPos, 1, 1.25, 2.2);
+          }
+        }
+        if (v.wreckTimer <= 0 && v !== this.playerVehicle) {
+          this.engine.scene.remove(v.group);
+          this.vehicles.splice(i, 1);
+        }
+        continue;
+      }
+
+      // Staggered chain explosion fuse
+      if (v.chainExplodeTimer > 0) {
+        v.chainExplodeTimer -= dt;
+        if (v.chainExplodeTimer <= 0) {
+          this.explodeVehicle(v);
+          continue;
+        }
+      }
+
+      // Engine smoke & fire when damaged
+      const hpRatio = v.hp / v.maxHp;
+      if (hpRatio < 0.58) {
+        const hoodX = v.position.x + Math.sin(v.yaw) * (v.spec.length * 0.34);
+        const hoodZ = v.position.z + Math.cos(v.yaw) * (v.spec.length * 0.34);
+        const hoodPos = new THREE.Vector3(hoodX, v.position.y + 0.95, hoodZ);
+
+        v.smokeAccum += dt;
+        const smokeInterval = hpRatio < 0.28 ? 0.07 : 0.15;
+        if (v.smokeAccum >= smokeInterval) {
+          v.smokeAccum = 0;
+          this.emitSmoke(hoodPos, 1, hpRatio < 0.28 ? 1.15 : 0.78, 2.7);
+        }
+
+        if (v.isBurning || hpRatio < 0.28) {
+          v.isBurning = true;
+          v.fireAccum += dt;
+          if (v.fireAccum >= 0.055) {
+            v.fireAccum = 0;
+            this.emitFire(hoodPos, 1, 1.0);
+          }
+          // Burn down remaining HP until explosion
+          v.hp -= 12 * dt;
+          if (v.hp <= 0) {
+            this.explodeVehicle(v);
+            continue;
+          }
+        }
+      }
+
+      // Integrate velocity for parked/abandoned vehicles pushed by blasts or shots
+      if (!v.isAI && v !== this.playerVehicle && !v.sirenActive && v.velocity.lengthSq() > 0.02) {
+        v.position.x += v.velocity.x * dt;
+        v.position.z += v.velocity.z * dt;
+        this.worldGrid.resolveCircleCollision(v.position, v.radius, v.position.y + v.spec.height, v.position.y);
+        v.velocity.multiplyScalar(Math.exp(-4.2 * dt));
+      }
+
       const activeHead = (v === this.playerVehicle || v.isAI || v.sirenActive) ? (0.35 + nightBoost * 2.8) : 0.08;
       v.headMat.emissiveIntensity = activeHead;
       v.tailMat.emissiveIntensity = v.braking ? 3.2 : (0.25 + nightBoost * 1.1);
@@ -614,6 +899,60 @@ export class VehicleManager {
           v.sirenBlueMat.emissiveIntensity = 0.15;
         }
       }
+    }
+
+    // Update pooled smoke particles
+    let smokeDirty = false;
+    for (let i = 0; i < this.maxSmoke; i++) {
+      const p = this.smokes[i];
+      if (!p.active) continue;
+      smokeDirty = true;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        this._particleDummy.scale.set(0, 0, 0);
+        this._particleDummy.updateMatrix();
+        this.smokeMesh.setMatrixAt(i, this._particleDummy.matrix);
+        continue;
+      }
+      p.pos.addScaledVector(p.vel, dt);
+      const t = 1 - p.life / p.maxLife;
+      const sc = p.baseScale * (0.6 + t * 1.9) * (1 - t * 0.45);
+      this._particleDummy.position.copy(p.pos);
+      this._particleDummy.rotation.set(0, 0, 0);
+      this._particleDummy.scale.setScalar(Math.max(0.05, sc));
+      this._particleDummy.updateMatrix();
+      this.smokeMesh.setMatrixAt(i, this._particleDummy.matrix);
+    }
+    if (smokeDirty) {
+      this.smokeMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Update pooled fire particles
+    let fireDirty = false;
+    for (let i = 0; i < this.maxFire; i++) {
+      const p = this.fires[i];
+      if (!p.active) continue;
+      fireDirty = true;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.active = false;
+        this._particleDummy.scale.set(0, 0, 0);
+        this._particleDummy.updateMatrix();
+        this.fireMesh.setMatrixAt(i, this._particleDummy.matrix);
+        continue;
+      }
+      p.pos.addScaledVector(p.vel, dt);
+      const t = 1 - p.life / p.maxLife;
+      const sc = p.baseScale * (1.15 - t * 0.85);
+      this._particleDummy.position.copy(p.pos);
+      this._particleDummy.rotation.set(0, 0, 0);
+      this._particleDummy.scale.setScalar(Math.max(0.05, sc));
+      this._particleDummy.updateMatrix();
+      this.fireMesh.setMatrixAt(i, this._particleDummy.matrix);
+    }
+    if (fireDirty) {
+      this.fireMesh.instanceMatrix.needsUpdate = true;
     }
 
     // Update pooled collision sparks

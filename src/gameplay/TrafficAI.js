@@ -15,6 +15,7 @@ export class TrafficAI {
     this.worldGrid = worldGrid;
     this.audio = audioEngine;
     this.agents = [];
+    this._respawnQueue = [];
 
     this._spawnTraffic();
   }
@@ -114,10 +115,51 @@ export class TrafficAI {
     return false;
   }
 
+  _spawnReplacementAgent(info) {
+    const types = ['sedan', 'suv', 'sports'];
+    const type = types[Math.floor(Math.random() * types.length)];
+    const lane = this.worldGrid.laneOffset;
+    let x, z, rotY;
+    if (info.axis === 'ew') {
+      x = info.dir > 0 ? -210 : 210;
+      z = info.roadCoord + (info.dir > 0 ? lane : -lane);
+      rotY = info.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    } else {
+      z = info.dir > 0 ? -205 : 150;
+      x = info.roadCoord + (info.dir > 0 ? -lane : lane);
+      rotY = info.dir > 0 ? 0 : Math.PI;
+    }
+    const v = this.vehicleManager.spawnVehicle(type, x, z, rotY, { isAI: true });
+    this.agents.push({
+      vehicle: v,
+      axis: info.axis,
+      dir: info.dir,
+      roadCoord: info.roadCoord,
+      targetSpeed: 12.5 + Math.random() * 4.5,
+      state: STATE_CRUISE,
+      honkTimer: 0
+    });
+  }
+
   update(dt, player, onCrash) {
+    for (let i = this._respawnQueue.length - 1; i >= 0; i--) {
+      this._respawnQueue[i].timer -= dt;
+      if (this._respawnQueue[i].timer <= 0) {
+        const info = this._respawnQueue.splice(i, 1)[0];
+        this._spawnReplacementAgent(info);
+      }
+    }
+
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
       const v = a.vehicle;
+
+      // If destroyed, schedule a fresh traffic car on the perimeter
+      if (v.isDestroyed) {
+        this._respawnQueue.push({ axis: a.axis, dir: a.dir, roadCoord: a.roadCoord, timer: 8.0 });
+        this.agents.splice(i, 1);
+        continue;
+      }
 
       // If player hijacked this vehicle, release AI slot cleanly!
       if (!v.isAI || v === this.vehicleManager.playerVehicle) {

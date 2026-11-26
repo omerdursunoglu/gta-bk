@@ -18,12 +18,12 @@ function makeCanvas(w, h) {
   return c;
 }
 
-function toTexture(canvas, srgb = true, repeatX = 1, repeatY = 1) {
+function toTexture(canvas, srgb = true, repeatX = 1, repeatY = 1, anisotropy = 4) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = 8;
+  tex.anisotropy = anisotropy;
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
@@ -80,7 +80,7 @@ function heightToNormalTexture(heightCanvas, strength = 2.2, repeatX = 1, repeat
   }
 
   oCtx.putImageData(out, 0, 0);
-  return toTexture(outCanvas, false, repeatX, repeatY);
+  return toTexture(outCanvas, false, repeatX, repeatY, 2);
 }
 
 /**

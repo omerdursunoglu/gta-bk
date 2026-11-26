@@ -110,6 +110,7 @@ export class WeaponSystem {
 
     this.rockets = [];
     this.explosions = [];
+    this.onHitFeedback = null;
     this._initPools();
   }
 
@@ -123,15 +124,20 @@ export class WeaponSystem {
     const tracerMat = track(new THREE.MeshBasicMaterial({ color: 0xffe484 }));
     this.tracerMesh = new THREE.InstancedMesh(tracerGeo, tracerMat, this.maxTracers);
     this.tracerMesh.frustumCulled = false;
-    this.engine.scene.add(this.tracerMesh);
+    this._dummy = new THREE.Object3D();
+    this._dummy.scale.set(0, 0, 0);
+    this._dummy.updateMatrix();
     for (let i = 0; i < this.maxTracers; i++) {
+      this.tracerMesh.setMatrixAt(i, this._dummy.matrix);
       this.tracers.push({ active: false, life: 0, start: new THREE.Vector3(), end: new THREE.Vector3() });
     }
-    this._dummy = new THREE.Object3D();
+    this.engine.scene.add(this.tracerMesh);
 
-    // Pooled Explosion Fireballs
+    // Pooled Explosion Fireballs + Shockwave Rings
     const expGeo = track(new THREE.SphereGeometry(1, 14, 12));
-    for (let i = 0; i < 6; i++) {
+    const ringGeo = track(new THREE.RingGeometry(0.75, 1.0, 24));
+    ringGeo.rotateX(-Math.PI / 2);
+    for (let i = 0; i < 8; i++) {
       const mat = track(new THREE.MeshBasicMaterial({
         color: 0xff7b29,
         transparent: true,
@@ -141,8 +147,25 @@ export class WeaponSystem {
       const mesh = new THREE.Mesh(expGeo, mat);
       mesh.visible = false;
       this.engine.scene.add(mesh);
-      this.explosions.push({ active: false, life: 0, maxLife: 0.55, mesh, mat });
+
+      const ringMat = track(new THREE.MeshBasicMaterial({
+        color: 0xffd27d,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false
+      }));
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      ringMesh.visible = false;
+      this.engine.scene.add(ringMesh);
+
+      this.explosions.push({ active: false, life: 0, maxLife: 0.6, mesh, mat, ringMesh, ringMat });
     }
+
+    // Explosion flash dynamic light
+    this.explosionLight = new THREE.PointLight(0xff8c33, 0, 32, 1.6);
+    this.engine.scene.add(this.explosionLight);
+    this._explosionLightTimer = 0;
 
     // Muzzle Flash sprite + dynamic light
     this.muzzlePointLight = new THREE.PointLight(0xffbe55, 0, 12, 2);
@@ -280,11 +303,21 @@ export class WeaponSystem {
     }
   }
 
-  _spawnExplosion(pos, radius) {
+  /**
+   * Triggers a full explosion at `pos` with radial damage to NPCs and vehicles.
+   * `sourceVehicle` is skipped to prevent self-recursion during vehicle detonations.
+   */
+  triggerExplosion(pos, radius = 12.0, sourceVehicle = null) {
     this.audio.playExplosion();
-    this.camRig.addShake(0.55);
+    this.camRig.addShake(0.62);
     this.vehicleManager.emitSparks(pos, 26);
-    this.pedestrianAI.triggerPanicNear(pos, 32);
+    this.vehicleManager.emitFire(pos, 12, 1.6);
+    this.vehicleManager.emitSmoke(pos, 10, 1.5, 3.2);
+    this.pedestrianAI.triggerPanicNear(pos, 34);
+
+    this.explosionLight.position.set(pos.x, pos.y + 1.4, pos.z);
+    this.explosionLight.intensity = 28;
+    this._explosionLightTimer = 0.28;
 
     for (let i = 0; i < this.explosions.length; i++) {
       const e = this.explosions[i];
@@ -293,36 +326,102 @@ export class WeaponSystem {
         e.life = e.maxLife;
         e.mesh.position.copy(pos);
         e.mesh.visible = true;
-        e.mesh.scale.setScalar(1.2);
-        e.mat.opacity = 0.92;
+        e.mesh.scale.setScalar(1.3);
+        e.mat.opacity = 0.94;
+
+        e.ringMesh.position.set(pos.x, Math.max(0.22, pos.y + 0.12), pos.z);
+        e.ringMesh.visible = true;
+        e.ringMesh.scale.setScalar(1.0);
+        e.ringMat.opacity = 0.88;
         break;
       }
     }
 
-    // Blast force & damage to nearby vehicles
+    // Blast force & damage to nearby vehicles (triggers staggered chain explosions!)
+    let hitVehicles = 0;
+    let destroyedVehicles = 0;
     for (let i = 0; i < this.vehicleManager.vehicles.length; i++) {
       const v = this.vehicleManager.vehicles[i];
+      if (v === sourceVehicle || v.isDestroyed) continue;
       const dx = v.position.x - pos.x;
       const dz = v.position.z - pos.z;
       const dist = Math.hypot(dx, dz);
       if (dist < radius) {
-        const force = (1 - dist / radius) * 24;
+        hitVehicles++;
+        const falloff = Math.max(0.18, 1 - dist / radius);
         const nx = dist > 0.1 ? dx / dist : 1;
         const nz = dist > 0.1 ? dz / dist : 0;
+        const force = falloff * 26;
         v.velocity.x += nx * force;
         v.velocity.z += nz * force;
-        this.vehicleManager.emitSparks(v.position, 14);
+        const destroyed = this.vehicleManager.damageVehicle(
+          v,
+          falloff * 235,
+          v.position,
+          null,
+          true
+        );
+        if (destroyed) destroyedVehicles++;
       }
     }
 
-    // Blast panic/knockback to nearby pedestrians
-    let hitPeds = 0;
-    for (let i = 0; i < this.pedestrianAI.peds.length; i++) {
-      const p = this.pedestrianAI.peds[i];
-      const dist = p.root.position.distanceTo(pos);
-      if (dist < radius) hitPeds++;
+    // Blast damage & knockback to nearby pedestrians
+    const pedResult = this.pedestrianAI.applyExplosion(pos, radius, 195);
+
+    if (!sourceVehicle) {
+      const hasCasualties = pedResult.hitCount > 0 || hitVehicles > 0;
+      this.wantedSystem.addCrime(
+        pedResult.killCount > 0 || destroyedVehicles > 0 ? 2.4 : hasCasualties ? 1.8 : 1.3,
+        'PATLAMA / ROKET SALDIRISI'
+      );
+      if (hasCasualties && this.onHitFeedback) {
+        this.onHitFeedback(pedResult.killCount > 0 || destroyedVehicles > 0);
+      }
     }
-    this.wantedSystem.addCrime(hitPeds > 0 ? 2.2 : 1.5, 'PATLAMA / ROKET SALDIRISI');
+  }
+
+  _computeCrosshairTarget(origin, camDir, maxRange) {
+    const camPos = this.engine.camera.position;
+    const minFromCam = camPos.distanceTo(origin) + 0.4;
+    const totalRange = minFromCam + maxRange;
+
+    const staticHit = this.worldGrid.raycastStatic(camPos, camDir, totalRange);
+    let bestDist = staticHit.hit && staticHit.distance > minFromCam ? staticHit.distance : totalRange;
+
+    for (let vi = 0; vi < this.vehicleManager.vehicles.length; vi++) {
+      const v = this.vehicleManager.vehicles[vi];
+      const toV = new THREE.Vector3(
+        v.position.x - camPos.x,
+        v.position.y + v.spec.height * 0.48 - camPos.y,
+        v.position.z - camPos.z
+      );
+      const proj = toV.dot(camDir);
+      if (proj > minFromCam && proj < bestDist) {
+        const perpSq = toV.lengthSq() - proj * proj;
+        if (perpSq < v.radius * v.radius * 1.25) {
+          bestDist = proj;
+        }
+      }
+    }
+
+    for (let pi = 0; pi < this.pedestrianAI.peds.length; pi++) {
+      const ped = this.pedestrianAI.peds[pi];
+      if (!ped.alive) continue;
+      const toP = new THREE.Vector3(
+        ped.root.position.x - camPos.x,
+        ped.root.position.y + 0.98 - camPos.y,
+        ped.root.position.z - camPos.z
+      );
+      const proj = toP.dot(camDir);
+      if (proj > minFromCam && proj < bestDist) {
+        const perpSq = toP.lengthSq() - proj * proj;
+        if (perpSq < 0.24) {
+          bestDist = proj;
+        }
+      }
+    }
+
+    return camPos.clone().addScaledVector(camDir, bestDist);
   }
 
   _fire(player, camYaw, camPitch) {
@@ -348,15 +447,20 @@ export class WeaponSystem {
     }
 
     const fwdX = -Math.sin(camYaw) * Math.cos(camPitch);
-    const fwdY = Math.max(-0.45, Math.min(0.55, -Math.sin(camPitch) * 0.85));
+    const fwdY = -Math.sin(camPitch);
     const fwdZ = -Math.cos(camYaw) * Math.cos(camPitch);
-    const baseDir = new THREE.Vector3(fwdX, fwdY, fwdZ).normalize();
+    const camDir = new THREE.Vector3(fwdX, fwdY, fwdZ).normalize();
 
     const origin = new THREE.Vector3(
       player.position.x + Math.cos(camYaw) * 0.34,
       player.position.y + 1.42,
       player.position.z - Math.sin(camYaw) * 0.34
-    ).addScaledVector(baseDir, 0.65);
+    ).addScaledVector(camDir, 0.65);
+
+    const aimTarget = this._computeCrosshairTarget(origin, camDir, w.range);
+    const baseDir = aimTarget.sub(origin);
+    if (baseDir.lengthSq() < 0.01) baseDir.copy(camDir);
+    baseDir.normalize();
 
     this.muzzlePointLight.position.copy(origin);
     this.muzzlePointLight.intensity = 7.5;
@@ -381,6 +485,9 @@ export class WeaponSystem {
 
     // Hitscan pellets
     let anyCrime = false;
+    let hitAnyTarget = false;
+    let criticalHit = false;
+
     for (let p = 0; p < w.pellets; p++) {
       const dir = baseDir.clone();
       dir.x += (Math.random() - 0.5) * w.spread;
@@ -393,14 +500,18 @@ export class WeaponSystem {
       let hitTarget = staticHit.hit ? 'static' : null;
       let hitObj = null;
 
-      // Check vehicle intersection (sphere proxy)
+      // Check vehicle intersection (sphere proxy around body center)
       for (let vi = 0; vi < this.vehicleManager.vehicles.length; vi++) {
         const v = this.vehicleManager.vehicles[vi];
-        const toV = new THREE.Vector3(v.position.x - origin.x, v.position.y + 0.7 - origin.y, v.position.z - origin.z);
+        const toV = new THREE.Vector3(
+          v.position.x - origin.x,
+          v.position.y + v.spec.height * 0.48 - origin.y,
+          v.position.z - origin.z
+        );
         const proj = toV.dot(dir);
         if (proj > 0 && proj < bestDist) {
           const perpSq = toV.lengthSq() - proj * proj;
-          if (perpSq < v.radius * v.radius * 1.15) {
+          if (perpSq < v.radius * v.radius * 1.25) {
             bestDist = proj;
             hitTarget = 'vehicle';
             hitObj = v;
@@ -408,18 +519,19 @@ export class WeaponSystem {
         }
       }
 
-      // Check pedestrian intersection
+      // Check alive pedestrian intersection
       for (let pi = 0; pi < this.pedestrianAI.peds.length; pi++) {
         const ped = this.pedestrianAI.peds[pi];
+        if (!ped.alive) continue;
         const toP = new THREE.Vector3(
           ped.root.position.x - origin.x,
-          ped.root.position.y + 1.0 - origin.y,
+          ped.root.position.y + 0.98 - origin.y,
           ped.root.position.z - origin.z
         );
         const proj = toP.dot(dir);
         if (proj > 0 && proj < bestDist) {
           const perpSq = toP.lengthSq() - proj * proj;
-          if (perpSq < 0.36) {
+          if (perpSq < 0.24) {
             bestDist = proj;
             hitTarget = 'ped';
             hitObj = ped;
@@ -431,21 +543,33 @@ export class WeaponSystem {
       this._spawnTracer(origin, endPoint);
 
       if (hitTarget === 'vehicle' && hitObj) {
-        this.vehicleManager.emitSparks(endPoint, 6);
         this.audio.playImpact(true);
-        hitObj.velocity.x += dir.x * 2.2;
-        hitObj.velocity.z += dir.z * 2.2;
-        anyCrime = true;
+        if (!hitObj.isDestroyed) {
+          const destroyed = this.vehicleManager.damageVehicle(hitObj, w.damage, endPoint, dir, false);
+          hitAnyTarget = true;
+          if (destroyed) criticalHit = true;
+          anyCrime = true;
+        } else {
+          this.vehicleManager.emitSparks(endPoint, 4);
+        }
       } else if (hitTarget === 'ped' && hitObj) {
-        this.pedestrianAI.triggerPanicNear(endPoint, 22);
+        const killed = this.pedestrianAI.damagePed(hitObj, w.damage, dir, w.id === 'shotgun' ? 8.5 : 4.2);
+        this.audio.playImpact(false);
+        this.pedestrianAI.triggerPanicNear(endPoint, 24);
+        hitAnyTarget = true;
+        if (killed) criticalHit = true;
         anyCrime = true;
       } else if (hitTarget === 'static') {
         this.vehicleManager.emitSparks(endPoint, 3);
       }
     }
 
+    if (hitAnyTarget && this.onHitFeedback) {
+      this.onHitFeedback(criticalHit);
+    }
+
     if (anyCrime) {
-      this.wantedSystem.addCrime(0.75, 'SİLAHLI SALDIRI');
+      this.wantedSystem.addCrime(criticalHit ? 1.4 : 0.8, criticalHit ? 'ÖLÜMCÜL SALDIRI' : 'SİLAHLI SALDIRI');
     } else {
       this.pedestrianAI.triggerPanicNear(player.position, 22);
     }
@@ -499,6 +623,15 @@ export class WeaponSystem {
     }
     this._wasFiring = firing;
 
+    if (this._explosionLightTimer > 0) {
+      this._explosionLightTimer -= dt;
+      if (this._explosionLightTimer <= 0) {
+        this.explosionLight.intensity = 0;
+      } else {
+        this.explosionLight.intensity = (this._explosionLightTimer / 0.28) * 28;
+      }
+    }
+
     // Update Rocket Projectiles
     for (let i = this.rockets.length - 1; i >= 0; i--) {
       const r = this.rockets[i];
@@ -513,15 +646,30 @@ export class WeaponSystem {
         r.mesh.position.copy(r.pos);
         for (let vi = 0; vi < this.vehicleManager.vehicles.length; vi++) {
           const v = this.vehicleManager.vehicles[vi];
-          if (v.position.distanceTo(r.pos) < v.radius + 0.6) {
+          const dx = v.position.x - r.pos.x;
+          const dy = (v.position.y + v.spec.height * 0.45) - r.pos.y;
+          const dz = v.position.z - r.pos.z;
+          if (Math.hypot(dx, dy, dz) < v.radius + 0.75) {
             detonated = true;
             break;
+          }
+        }
+        if (!detonated) {
+          for (let pi = 0; pi < this.pedestrianAI.peds.length; pi++) {
+            const p = this.pedestrianAI.peds[pi];
+            if (!p.alive) continue;
+            const dx = p.root.position.x - r.pos.x;
+            const dz = p.root.position.z - r.pos.z;
+            if (Math.hypot(dx, dz) < 1.05 && Math.abs((p.root.position.y + 0.95) - r.pos.y) < 1.25) {
+              detonated = true;
+              break;
+            }
           }
         }
       }
 
       if (detonated) {
-        this._spawnExplosion(r.pos.clone(), r.blastRadius);
+        this.triggerExplosion(r.pos.clone(), r.blastRadius, null);
         this.engine.scene.remove(r.mesh);
         this.rockets.splice(i, 1);
       }
@@ -561,11 +709,14 @@ export class WeaponSystem {
       if (e.life <= 0) {
         e.active = false;
         e.mesh.visible = false;
+        e.ringMesh.visible = false;
         continue;
       }
       const p = 1 - e.life / e.maxLife;
-      e.mesh.scale.setScalar(1.2 + p * 9.5);
-      e.mat.opacity = (1 - p) * 0.85;
+      e.mesh.scale.setScalar(1.3 + p * 9.8);
+      e.mat.opacity = (1 - p) * 0.88;
+      e.ringMesh.scale.setScalar(1.0 + p * 12.5);
+      e.ringMat.opacity = (1 - p) * 0.78;
     }
   }
 }

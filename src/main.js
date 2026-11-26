@@ -59,6 +59,21 @@ async function bootstrap() {
   const missionSystem = new MissionSystem(engine, audio, hud);
   const weaponSystem = new WeaponSystem(engine, worldGrid, vehicleManager, pedestrianAI, wantedSystem, audio, camRig);
   weaponSystem.attachToPlayer(player);
+  weaponSystem.onHitFeedback = (isKillOrExplode) => hud.triggerHitmarker(isKillOrExplode);
+  vehicleManager.onExplodeCallback = (v) => {
+    if (player.inVehicle === v) {
+      player.exitVehicle(vehicleManager);
+      input.setTouchMode('foot');
+      hud.showToast('ARAÇ PATLADI! KENDİNİ DIŞARI ATTIN!');
+    }
+    weaponSystem.triggerExplosion(v.position, 11.5, v);
+    hud.triggerHitmarker(true);
+    if (v.isPolice) {
+      wantedSystem.addCrime(1.8, 'POLİS ARACI İMHA EDİLDİ');
+    } else {
+      wantedSystem.addCrime(1.5, 'ARAÇ PATLATMA');
+    }
+  };
   hud.onWeaponSelect = (idx) => {
     weaponSystem.selectWeapon(idx);
     hud.showToast(`Silah: ${weaponSystem.getActiveWeapon().name}`);
@@ -178,7 +193,7 @@ async function bootstrap() {
 
     // Update World & Gameplay Systems
     worldGrid.updateTrafficLights(dt);
-    landmark.update(totalTime);
+    landmark.update(totalTime, player.position);
     city.update(totalTime);
     atmosphere.update(dt, player.position);
 
@@ -225,7 +240,7 @@ async function bootstrap() {
       cameraYaw: camRig.yaw
     });
 
-    engine.updatePerformance(dt);
+    engine.updatePerformance(rawDt);
     engine.render();
     input.endFrame();
   };

@@ -79,8 +79,8 @@ export class WantedSystem {
       const unit = this.policeUnits[i];
       const v = unit.vehicle;
 
-      // If player stole this police car, release unit control
-      if (v === this.vehicleManager.playerVehicle) {
+      // If police car was destroyed or stolen by player, release unit control
+      if (v.isDestroyed || v === this.vehicleManager.playerVehicle) {
         this.policeUnits.splice(i, 1);
         continue;
       }
@@ -117,6 +117,7 @@ export class WantedSystem {
       this.vehicleManager.stepVehiclePhysics(v, dt, throttle, steer, false, this.stars >= 3, false, onCrash);
     }
 
+    this._syncPoliceCount();
     this.policeProximity = nearestDist < 85 ? THREE.MathUtils.clamp(1 - nearestDist / 85, 0, 1) : 0;
 
     // Evade cooldown when far from all police
