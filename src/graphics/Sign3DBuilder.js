@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 function rectPath(x0, y0, x1, y1) {
   const p = new THREE.Path();
@@ -16,7 +17,7 @@ function rectPath(x0, y0, x1, y1) {
  */
 function buildGlyphShapes(ch) {
   const shapes = [];
-  const t = 0.21; // stroke thickness
+  const t = 0.21;
 
   if (ch === ' ') return { shapes, advance: 0.55 };
 
@@ -32,7 +33,6 @@ function buildGlyphShapes(ch) {
     s.lineTo(0.6, 1.0);
     s.lineTo(0, 1.0);
     s.closePath();
-    // Bottom hole (clockwise / opposite winding)
     const h1 = new THREE.Path();
     h1.moveTo(t, 0.16);
     h1.lineTo(t, 0.42);
@@ -41,7 +41,6 @@ function buildGlyphShapes(ch) {
     h1.lineTo(0.55, 0.22);
     h1.lineTo(0.51, 0.16);
     h1.closePath();
-    // Top hole
     const h2 = new THREE.Path();
     h2.moveTo(t, 0.58);
     h2.lineTo(t, 0.84);
@@ -156,7 +155,6 @@ function buildGlyphShapes(ch) {
     return { shapes, advance: 0.88 };
   }
 
-  // Fallback rectangle block
   const fallback = new THREE.Shape();
   fallback.moveTo(0, 0);
   fallback.lineTo(0.5, 0);
@@ -168,8 +166,8 @@ function buildGlyphShapes(ch) {
 }
 
 /**
- * Builds an iconic 3D beveled metallic sign ("BAKİ BİNASI") with a rear
- * backlit LED/neon halo layer that responds to Day/Night in Atmosphere.js.
+ * Builds an iconic 3D beveled metallic sign ("BAKİ BİNASI") with merged geometries
+ * (2 draw calls total instead of 24+) and a rear backlit LED/neon halo layer.
  */
 export function createBaki3DSign({
   text = 'BAKİ BİNASI',
@@ -177,6 +175,7 @@ export function createBaki3DSign({
   depth = 0.24,
   haloColor = 0x24e8ff,
   withEmblem = true,
+  castShadow = true,
   textures,
   atmosphere,
   engine
@@ -209,8 +208,10 @@ export function createBaki3DSign({
   const lettersGroup = new THREE.Group();
   let cursorX = 0;
 
+  const frontGeos = [];
+  const haloGeos = [];
+
   if (withEmblem) {
-    // Stylized geometric architectural crest matching the square logo beside the sign in the photo
     const emblemOuter = new THREE.Shape();
     emblemOuter.moveTo(0, 0);
     emblemOuter.lineTo(1.0, 0);
@@ -224,14 +225,16 @@ export function createBaki3DSign({
       bevelEnabled: true,
       bevelThickness: 0.03,
       bevelSize: 0.02,
-      bevelSegments: 2
+      bevelSegments: 1,
+      curveSegments: 4
     });
     const emblemHaloGeo = new THREE.ExtrudeGeometry(emblemOuter, {
       depth: depth * 0.45,
       bevelEnabled: true,
       bevelThickness: 0.04,
       bevelSize: 0.06,
-      bevelSegments: 1
+      bevelSegments: 1,
+      curveSegments: 4
     });
     engine.trackDisposable(emblemGeo);
     engine.trackDisposable(emblemHaloGeo);
@@ -247,7 +250,7 @@ export function createBaki3DSign({
     atmosphere.registerNightEmissive(emblemAccentMat, 0.15, 2.8);
 
     const emblemMesh = new THREE.Mesh(emblemGeo, emblemAccentMat);
-    emblemMesh.castShadow = true;
+    emblemMesh.castShadow = castShadow;
     const emblemHalo = new THREE.Mesh(emblemHaloGeo, haloMat);
     emblemHalo.position.z = -depth * 0.35;
 
@@ -260,7 +263,8 @@ export function createBaki3DSign({
     bevelEnabled: true,
     bevelThickness: 0.035,
     bevelSize: 0.025,
-    bevelSegments: 2
+    bevelSegments: 1,
+    curveSegments: 4
   };
 
   const haloOpts = {
@@ -268,31 +272,46 @@ export function createBaki3DSign({
     bevelEnabled: true,
     bevelThickness: 0.02,
     bevelSize: 0.065,
-    bevelSegments: 1
+    bevelSegments: 1,
+    curveSegments: 4
   };
 
   for (const ch of text) {
     const { shapes, advance } = buildGlyphShapes(ch);
     for (const shape of shapes) {
       const geo = new THREE.ExtrudeGeometry(shape, extrudeOpts);
+      geo.translate(cursorX, 0, 0);
+      frontGeos.push(geo);
+
       const haloGeo = new THREE.ExtrudeGeometry(shape, haloOpts);
-      engine.trackDisposable(geo);
-      engine.trackDisposable(haloGeo);
-
-      const frontMesh = new THREE.Mesh(geo, frontMat);
-      frontMesh.position.x = cursorX;
-      frontMesh.castShadow = true;
-      frontMesh.receiveShadow = true;
-
-      const haloMesh = new THREE.Mesh(haloGeo, haloMat);
-      haloMesh.position.set(cursorX, 0, -depth * 0.38);
-
-      lettersGroup.add(frontMesh, haloMesh);
+      haloGeo.translate(cursorX, 0, -depth * 0.38);
+      haloGeos.push(haloGeo);
     }
     cursorX += advance;
   }
 
-  // Center horizontally around X = 0
+  if (frontGeos.length > 0) {
+    const mergedFront = mergeGeometries(frontGeos, false);
+    for (let i = 0; i < frontGeos.length; i++) frontGeos[i].dispose();
+    if (mergedFront) {
+      engine.trackDisposable(mergedFront);
+      const frontMesh = new THREE.Mesh(mergedFront, frontMat);
+      frontMesh.castShadow = castShadow;
+      frontMesh.receiveShadow = true;
+      lettersGroup.add(frontMesh);
+    }
+  }
+
+  if (haloGeos.length > 0) {
+    const mergedHalo = mergeGeometries(haloGeos, false);
+    for (let i = 0; i < haloGeos.length; i++) haloGeos[i].dispose();
+    if (mergedHalo) {
+      engine.trackDisposable(mergedHalo);
+      const haloMesh = new THREE.Mesh(mergedHalo, haloMat);
+      lettersGroup.add(haloMesh);
+    }
+  }
+
   lettersGroup.position.x = -cursorX * 0.5;
   group.add(lettersGroup);
   group.scale.setScalar(scale);

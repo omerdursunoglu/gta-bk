@@ -111,6 +111,15 @@ export class WeaponSystem {
     this.rockets = [];
     this.explosions = [];
     this.onHitFeedback = null;
+    this._camDir = new THREE.Vector3();
+    this._origin = new THREE.Vector3();
+    this._aimTarget = new THREE.Vector3();
+    this._baseDir = new THREE.Vector3();
+    this._dir = new THREE.Vector3();
+    this._toEntity = new THREE.Vector3();
+    this._endPoint = new THREE.Vector3();
+    this._mid = new THREE.Vector3();
+    this._rocketDir = new THREE.Vector3();
     this._initPools();
   }
 
@@ -390,14 +399,14 @@ export class WeaponSystem {
 
     for (let vi = 0; vi < this.vehicleManager.vehicles.length; vi++) {
       const v = this.vehicleManager.vehicles[vi];
-      const toV = new THREE.Vector3(
+      this._toEntity.set(
         v.position.x - camPos.x,
         v.position.y + v.spec.height * 0.48 - camPos.y,
         v.position.z - camPos.z
       );
-      const proj = toV.dot(camDir);
+      const proj = this._toEntity.dot(camDir);
       if (proj > minFromCam && proj < bestDist) {
-        const perpSq = toV.lengthSq() - proj * proj;
+        const perpSq = this._toEntity.lengthSq() - proj * proj;
         if (perpSq < v.radius * v.radius * 1.25) {
           bestDist = proj;
         }
@@ -407,21 +416,21 @@ export class WeaponSystem {
     for (let pi = 0; pi < this.pedestrianAI.peds.length; pi++) {
       const ped = this.pedestrianAI.peds[pi];
       if (!ped.alive) continue;
-      const toP = new THREE.Vector3(
+      this._toEntity.set(
         ped.root.position.x - camPos.x,
         ped.root.position.y + 0.98 - camPos.y,
         ped.root.position.z - camPos.z
       );
-      const proj = toP.dot(camDir);
+      const proj = this._toEntity.dot(camDir);
       if (proj > minFromCam && proj < bestDist) {
-        const perpSq = toP.lengthSq() - proj * proj;
+        const perpSq = this._toEntity.lengthSq() - proj * proj;
         if (perpSq < 0.24) {
           bestDist = proj;
         }
       }
     }
 
-    return camPos.clone().addScaledVector(camDir, bestDist);
+    return this._aimTarget.copy(camPos).addScaledVector(camDir, bestDist);
   }
 
   _fire(player, camYaw, camPitch) {
@@ -449,16 +458,16 @@ export class WeaponSystem {
     const fwdX = -Math.sin(camYaw) * Math.cos(camPitch);
     const fwdY = -Math.sin(camPitch);
     const fwdZ = -Math.cos(camYaw) * Math.cos(camPitch);
-    const camDir = new THREE.Vector3(fwdX, fwdY, fwdZ).normalize();
+    const camDir = this._camDir.set(fwdX, fwdY, fwdZ).normalize();
 
-    const origin = new THREE.Vector3(
+    const origin = this._origin.set(
       player.position.x + Math.cos(camYaw) * 0.34,
       player.position.y + 1.42,
       player.position.z - Math.sin(camYaw) * 0.34
     ).addScaledVector(camDir, 0.65);
 
     const aimTarget = this._computeCrosshairTarget(origin, camDir, w.range);
-    const baseDir = aimTarget.sub(origin);
+    const baseDir = this._baseDir.copy(aimTarget).sub(origin);
     if (baseDir.lengthSq() < 0.01) baseDir.copy(camDir);
     baseDir.normalize();
 
@@ -468,7 +477,8 @@ export class WeaponSystem {
     if (w.isRocket) {
       const mesh = new THREE.Mesh(this.rocketGeo, this.rocketMat);
       mesh.position.copy(origin);
-      mesh.lookAt(origin.clone().add(baseDir));
+      this._endPoint.copy(origin).add(baseDir);
+      mesh.lookAt(this._endPoint);
       this.engine.scene.add(mesh);
       this.rockets.push({
         mesh,
@@ -489,7 +499,7 @@ export class WeaponSystem {
     let criticalHit = false;
 
     for (let p = 0; p < w.pellets; p++) {
-      const dir = baseDir.clone();
+      const dir = this._dir.copy(baseDir);
       dir.x += (Math.random() - 0.5) * w.spread;
       dir.y += (Math.random() - 0.5) * w.spread * 0.7;
       dir.z += (Math.random() - 0.5) * w.spread;
@@ -503,14 +513,14 @@ export class WeaponSystem {
       // Check vehicle intersection (sphere proxy around body center)
       for (let vi = 0; vi < this.vehicleManager.vehicles.length; vi++) {
         const v = this.vehicleManager.vehicles[vi];
-        const toV = new THREE.Vector3(
+        this._toEntity.set(
           v.position.x - origin.x,
           v.position.y + v.spec.height * 0.48 - origin.y,
           v.position.z - origin.z
         );
-        const proj = toV.dot(dir);
+        const proj = this._toEntity.dot(dir);
         if (proj > 0 && proj < bestDist) {
-          const perpSq = toV.lengthSq() - proj * proj;
+          const perpSq = this._toEntity.lengthSq() - proj * proj;
           if (perpSq < v.radius * v.radius * 1.25) {
             bestDist = proj;
             hitTarget = 'vehicle';
@@ -523,14 +533,14 @@ export class WeaponSystem {
       for (let pi = 0; pi < this.pedestrianAI.peds.length; pi++) {
         const ped = this.pedestrianAI.peds[pi];
         if (!ped.alive) continue;
-        const toP = new THREE.Vector3(
+        this._toEntity.set(
           ped.root.position.x - origin.x,
           ped.root.position.y + 0.98 - origin.y,
           ped.root.position.z - origin.z
         );
-        const proj = toP.dot(dir);
+        const proj = this._toEntity.dot(dir);
         if (proj > 0 && proj < bestDist) {
-          const perpSq = toP.lengthSq() - proj * proj;
+          const perpSq = this._toEntity.lengthSq() - proj * proj;
           if (perpSq < 0.24) {
             bestDist = proj;
             hitTarget = 'ped';
@@ -539,7 +549,7 @@ export class WeaponSystem {
         }
       }
 
-      const endPoint = origin.clone().addScaledVector(dir, bestDist);
+      const endPoint = this._endPoint.copy(origin).addScaledVector(dir, bestDist);
       this._spawnTracer(origin, endPoint);
 
       if (hitTarget === 'vehicle' && hitObj) {
@@ -637,8 +647,8 @@ export class WeaponSystem {
       const r = this.rockets[i];
       r.life -= dt;
       const stepDist = r.vel.length() * dt;
-      const dir = r.vel.clone().normalize();
-      const staticHit = this.worldGrid.raycastStatic(r.pos, dir, stepDist + 0.4);
+      this._rocketDir.copy(r.vel).normalize();
+      const staticHit = this.worldGrid.raycastStatic(r.pos, this._rocketDir, stepDist + 0.4);
       let detonated = staticHit.hit || r.life <= 0;
 
       if (!detonated) {
@@ -689,9 +699,9 @@ export class WeaponSystem {
         this.tracerMesh.setMatrixAt(i, this._dummy.matrix);
         continue;
       }
-      const mid = t.start.clone().lerp(t.end, 0.5);
+      this._mid.copy(t.start).lerp(t.end, 0.5);
       const len = t.start.distanceTo(t.end);
-      this._dummy.position.copy(mid);
+      this._dummy.position.copy(this._mid);
       this._dummy.lookAt(t.end);
       this._dummy.scale.set(1, 1, Math.max(0.2, len));
       this._dummy.updateMatrix();

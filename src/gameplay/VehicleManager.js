@@ -86,16 +86,17 @@ export class VehicleManager {
 
   _initSharedAssets() {
     const track = (r) => this.engine.trackDisposable(r);
-    this.wheelGeo = track(new THREE.CylinderGeometry(0.36, 0.36, 0.28, 14));
+    this._tempVec = new THREE.Vector3();
+    this._typeGeos = {};
+    this.wheelGeo = track(new THREE.CylinderGeometry(0.36, 0.36, 0.28, 10));
     this.wheelGeo.rotateZ(Math.PI / 2);
     this.tireMat = track(new THREE.MeshStandardMaterial({ color: 0x1a1c20, roughness: 0.85 }));
     this.rimMat = track(new THREE.MeshStandardMaterial({ color: 0xd0d6df, metalness: 0.85, roughness: 0.25 }));
-    this.glassMat = track(new THREE.MeshPhysicalMaterial({
+    this.glassMat = track(new THREE.MeshStandardMaterial({
       color: 0x111922,
       roughness: 0.08,
-      metalness: 0.15,
-      clearcoat: 1.0,
-      envMapIntensity: 1.8
+      metalness: 0.45,
+      envMapIntensity: 1.75
     }));
     this.bumperMat = track(new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.55, metalness: 0.35 }));
 
@@ -104,6 +105,36 @@ export class VehicleManager {
     this.playerHeadlight.castShadow = false;
     this.engine.scene.add(this.playerHeadlight);
     this.engine.scene.add(this.playerHeadlight.target);
+  }
+
+  _getSharedTypeGeos(type, spec) {
+    if (this._typeGeos[type]) return this._typeGeos[type];
+    const track = (r) => this.engine.trackDisposable(r);
+    const w = spec.width;
+    const len = spec.length;
+    const h = spec.height;
+    const lowerH = type === 'suv' ? 0.68 : 0.56;
+    const cabinW = w * 0.86;
+    const cabinLen = type === 'suv' ? len * 0.64 : type === 'sports' ? len * 0.44 : len * 0.52;
+    const cabinH = h - lowerH;
+
+    const geos = {
+      lowerH,
+      cabinH,
+      cabinZ: type === 'suv' ? -0.25 : -0.15,
+      chassis: track(new THREE.BoxGeometry(w, lowerH, len)),
+      bumper: track(new THREE.BoxGeometry(w * 0.98, 0.22, 0.18)),
+      cabin: track(new THREE.BoxGeometry(cabinW, cabinH, cabinLen)),
+      cabinGlass: track(new THREE.BoxGeometry(cabinW + 0.04, cabinH * 0.72, cabinLen + 0.04)),
+      light: track(new THREE.BoxGeometry(0.36, 0.14, 0.08)),
+      revLight: track(new THREE.BoxGeometry(0.24, 0.1, 0.08)),
+      spoiler: type === 'sports' ? track(new THREE.BoxGeometry(w * 0.9, 0.08, 0.32)) : null,
+      policeDoors: type === 'police' ? track(new THREE.BoxGeometry(w + 0.02, lowerH * 0.92, len * 0.46)) : null,
+      sirenBase: type === 'police' ? track(new THREE.BoxGeometry(1.26, 0.12, 0.28)) : null,
+      sirenPod: type === 'police' ? track(new THREE.BoxGeometry(0.56, 0.14, 0.26)) : null
+    };
+    this._typeGeos[type] = geos;
+    return geos;
   }
 
   _initSkidPool() {
@@ -154,7 +185,7 @@ export class VehicleManager {
       if (!s.active) {
         s.active = true;
         s.life = 0.28 + Math.random() * 0.25;
-        s.pos.copy(pos).add(new THREE.Vector3(0, 0.5, 0));
+        s.pos.set(pos.x, pos.y + 0.5, pos.z);
         const angle = Math.random() * Math.PI * 2;
         const spd = 4 + Math.random() * 9;
         s.vel.set(Math.cos(angle) * spd, 3 + Math.random() * 5, Math.sin(angle) * spd);
@@ -255,6 +286,7 @@ export class VehicleManager {
   spawnVehicle(type, x, z, rotY = 0, options = {}) {
     const spec = VEHICLE_SPECS[type] || VEHICLE_SPECS.sedan;
     const track = (r) => this.engine.trackDisposable(r);
+    const geos = this._getSharedTypeGeos(type, spec);
 
     const group = new THREE.Group();
     group.position.set(x, 0.06, z);
@@ -265,47 +297,36 @@ export class VehicleManager {
 
     const palette = spec.palette;
     const bodyColor = palette[(options.colorIndex ?? Math.floor(Math.random() * palette.length)) % palette.length];
-    const paintMat = track(new THREE.MeshPhysicalMaterial({
+    const paintMat = track(new THREE.MeshStandardMaterial({
       color: bodyColor,
-      roughness: 0.22,
-      metalness: 0.55,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
-      envMapIntensity: 1.65
+      roughness: 0.2,
+      metalness: 0.62,
+      envMapIntensity: 1.55
     }));
 
     const w = spec.width;
     const len = spec.length;
-    const h = spec.height;
+    const { lowerH, cabinH, cabinZ } = geos;
 
     // Lower chassis
-    const lowerH = type === 'suv' ? 0.68 : 0.56;
-    const chassis = new THREE.Mesh(track(new THREE.BoxGeometry(w, lowerH, len)), paintMat);
+    const chassis = new THREE.Mesh(geos.chassis, paintMat);
     chassis.position.y = 0.58;
     chassis.castShadow = true;
     chassis.receiveShadow = true;
     bodyGroup.add(chassis);
 
     // Bumpers
-    const fBumper = new THREE.Mesh(track(new THREE.BoxGeometry(w * 0.98, 0.22, 0.18)), this.bumperMat);
+    const fBumper = new THREE.Mesh(geos.bumper, this.bumperMat);
     fBumper.position.set(0, 0.36, len * 0.5 + 0.04);
-    const rBumper = fBumper.clone();
-    rBumper.position.z = -len * 0.5 - 0.04;
+    const rBumper = new THREE.Mesh(geos.bumper, this.bumperMat);
+    rBumper.position.set(0, 0.36, -len * 0.5 - 0.04);
     bodyGroup.add(fBumper, rBumper);
 
     // Cabin / Greenhouse
-    const cabinW = w * 0.86;
-    const cabinLen = type === 'suv' ? len * 0.64 : type === 'sports' ? len * 0.44 : len * 0.52;
-    const cabinH = h - lowerH;
-    const cabinZ = type === 'suv' ? -0.25 : -0.15;
-
     const cabinMat = type === 'police'
       ? track(new THREE.MeshStandardMaterial({ color: 0xf4f6fa, roughness: 0.25, metalness: 0.3 }))
       : paintMat;
-    const cabin = new THREE.Mesh(
-      track(new THREE.BoxGeometry(cabinW, cabinH, cabinLen)),
-      cabinMat
-    );
+    const cabin = new THREE.Mesh(geos.cabin, cabinMat);
     cabin.position.set(0, 0.58 + lowerH * 0.5 + cabinH * 0.45, cabinZ);
     cabin.castShadow = true;
     bodyGroup.add(cabin);
@@ -314,28 +335,24 @@ export class VehicleManager {
     let whiteDoorsMat = null;
     if (type === 'police') {
       whiteDoorsMat = track(new THREE.MeshStandardMaterial({ color: 0xf6f7fb, roughness: 0.3, metalness: 0.2 }));
-      const whiteDoors = new THREE.Mesh(
-        track(new THREE.BoxGeometry(w + 0.02, lowerH * 0.92, len * 0.46)),
-        whiteDoorsMat
-      );
+      const whiteDoors = new THREE.Mesh(geos.policeDoors, whiteDoorsMat);
       whiteDoors.position.set(0, 0.58, -0.05);
       bodyGroup.add(whiteDoors);
     }
 
     // Windshields & Side Glass
-    const cabinGlass = new THREE.Mesh(track(new THREE.BoxGeometry(cabinW + 0.04, cabinH * 0.72, cabinLen + 0.04)), this.glassMat);
+    const cabinGlass = new THREE.Mesh(geos.cabinGlass, this.glassMat);
     cabinGlass.position.copy(cabin.position);
     bodyGroup.add(cabinGlass);
 
     // Sports rear wing spoiler
-    if (type === 'sports') {
-      const wing = new THREE.Mesh(track(new THREE.BoxGeometry(w * 0.9, 0.08, 0.32)), this.bumperMat);
+    if (type === 'sports' && geos.spoiler) {
+      const wing = new THREE.Mesh(geos.spoiler, this.bumperMat);
       wing.position.set(0, 1.06, -len * 0.45);
-      wing.castShadow = true;
       bodyGroup.add(wing);
     }
 
-    // Headlight, Taillight, Reverse Light, Nitro Flame materials
+    // Headlight, Taillight, Reverse Light materials
     const headMat = track(new THREE.MeshStandardMaterial({
       color: 0xfff8e4,
       emissive: new THREE.Color(0xfff1c4),
@@ -352,15 +369,14 @@ export class VehicleManager {
       emissiveIntensity: 0.05
     }));
 
-    const lightGeo = track(new THREE.BoxGeometry(0.36, 0.14, 0.08));
     [-w * 0.34, w * 0.34].forEach((lx) => {
-      const hl = new THREE.Mesh(lightGeo, headMat);
+      const hl = new THREE.Mesh(geos.light, headMat);
       hl.position.set(lx, 0.62, len * 0.5 + 0.01);
-      const tl = new THREE.Mesh(lightGeo, tailMat);
+      const tl = new THREE.Mesh(geos.light, tailMat);
       tl.position.set(lx, 0.65, -len * 0.5 - 0.01);
       bodyGroup.add(hl, tl);
     });
-    const rl = new THREE.Mesh(track(new THREE.BoxGeometry(0.24, 0.1, 0.08)), revMat);
+    const rl = new THREE.Mesh(geos.revLight, revMat);
     rl.position.set(0, 0.62, -len * 0.5 - 0.01);
     bodyGroup.add(rl);
 
@@ -368,13 +384,13 @@ export class VehicleManager {
     let sirenRedMat = null;
     let sirenBlueMat = null;
     if (type === 'police') {
-      const barBase = new THREE.Mesh(track(new THREE.BoxGeometry(1.26, 0.12, 0.28)), this.bumperMat);
+      const barBase = new THREE.Mesh(geos.sirenBase, this.bumperMat);
       barBase.position.set(0, cabin.position.y + cabinH * 0.5 + 0.06, cabinZ);
       sirenRedMat = track(new THREE.MeshStandardMaterial({ color: 0xff1a36, emissive: 0xff1a36, emissiveIntensity: 0.2 }));
       sirenBlueMat = track(new THREE.MeshStandardMaterial({ color: 0x249bff, emissive: 0x249bff, emissiveIntensity: 0.2 }));
-      const redPod = new THREE.Mesh(track(new THREE.BoxGeometry(0.56, 0.14, 0.26)), sirenRedMat);
+      const redPod = new THREE.Mesh(geos.sirenPod, sirenRedMat);
       redPod.position.set(-0.32, barBase.position.y + 0.02, cabinZ);
-      const bluePod = new THREE.Mesh(track(new THREE.BoxGeometry(0.56, 0.14, 0.26)), sirenBlueMat);
+      const bluePod = new THREE.Mesh(geos.sirenPod, sirenBlueMat);
       bluePod.position.set(0.32, barBase.position.y + 0.02, cabinZ);
       bodyGroup.add(barBase, redPod, bluePod);
     }
@@ -395,7 +411,6 @@ export class VehicleManager {
       const tire = new THREE.Mesh(this.wheelGeo, this.tireMat);
       const rim = new THREE.Mesh(this.wheelGeo, this.rimMat);
       rim.scale.set(1.04, 0.58, 0.58);
-      tire.castShadow = true;
       pivot.add(tire, rim);
       group.add(pivot);
       allWheels.push(tire);
@@ -721,10 +736,8 @@ export class VehicleManager {
 
           const impact = Math.abs(relNormal);
           if (impact > 5.0) {
-            this.emitSparks(
-              new THREE.Vector3((v.position.x + other.position.x) * 0.5, 0.3, (v.position.z + other.position.z) * 0.5),
-              16
-            );
+            this._tempVec.set((v.position.x + other.position.x) * 0.5, 0.3, (v.position.z + other.position.z) * 0.5);
+            this.emitSparks(this._tempVec, 16);
             if (onCrash) onCrash(v, other, impact);
           }
         }
@@ -823,12 +836,12 @@ export class VehicleManager {
           v.smokeAccum += dt;
           if (v.smokeAccum >= 0.16) {
             v.smokeAccum = 0;
-            const hoodPos = new THREE.Vector3(
+            this._tempVec.set(
               v.position.x + Math.sin(v.yaw) * (v.spec.length * 0.25),
               v.position.y + 0.9,
               v.position.z + Math.cos(v.yaw) * (v.spec.length * 0.25)
             );
-            this.emitSmoke(hoodPos, 1, 1.25, 2.2);
+            this.emitSmoke(this._tempVec, 1, 1.25, 2.2);
           }
         }
         if (v.wreckTimer <= 0 && v !== this.playerVehicle) {
@@ -852,13 +865,13 @@ export class VehicleManager {
       if (hpRatio < 0.58) {
         const hoodX = v.position.x + Math.sin(v.yaw) * (v.spec.length * 0.34);
         const hoodZ = v.position.z + Math.cos(v.yaw) * (v.spec.length * 0.34);
-        const hoodPos = new THREE.Vector3(hoodX, v.position.y + 0.95, hoodZ);
+        this._tempVec.set(hoodX, v.position.y + 0.95, hoodZ);
 
         v.smokeAccum += dt;
         const smokeInterval = hpRatio < 0.28 ? 0.07 : 0.15;
         if (v.smokeAccum >= smokeInterval) {
           v.smokeAccum = 0;
-          this.emitSmoke(hoodPos, 1, hpRatio < 0.28 ? 1.15 : 0.78, 2.7);
+          this.emitSmoke(this._tempVec, 1, hpRatio < 0.28 ? 1.15 : 0.78, 2.7);
         }
 
         if (v.isBurning || hpRatio < 0.28) {
@@ -866,7 +879,7 @@ export class VehicleManager {
           v.fireAccum += dt;
           if (v.fireAccum >= 0.055) {
             v.fireAccum = 0;
-            this.emitFire(hoodPos, 1, 1.0);
+            this.emitFire(this._tempVec, 1, 1.0);
           }
           // Burn down remaining HP until explosion
           v.hp -= 12 * dt;

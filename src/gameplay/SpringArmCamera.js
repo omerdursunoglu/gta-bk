@@ -15,6 +15,7 @@ export class SpringArmCamera {
 
     this.currentDistance = 6.2;
     this._pivot = new THREE.Vector3(0, 2, 35);
+    this._desiredPivot = new THREE.Vector3();
     this._desiredPos = new THREE.Vector3();
     this._lookTarget = new THREE.Vector3();
     this._shakeIntensity = 0;
@@ -59,8 +60,8 @@ export class SpringArmCamera {
     }
 
     const basePos = vehicle ? vehicle.position : player.position;
-    const desiredPivot = new THREE.Vector3(basePos.x, basePos.y + targetHeight, basePos.z);
-    this._pivot.lerp(desiredPivot, Math.min(1, dt * 14));
+    this._desiredPivot.set(basePos.x, basePos.y + targetHeight, basePos.z);
+    this._pivot.lerp(this._desiredPivot, Math.min(1, dt * 14));
 
     // Spherical offset around pivot (yaw=0 -> camera behind at +Z looking toward -Z)
     const cosP = Math.cos(this.pitch);

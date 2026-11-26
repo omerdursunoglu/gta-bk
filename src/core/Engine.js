@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView } from 'three/tsl';
+import { pass, mrt, output, normalView, emissive } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ssao } from 'three/addons/tsl/display/SSAONode.js';
 
@@ -8,39 +8,52 @@ export const QUALITY_PRESETS = {
     label: 'Düşük',
     pixelRatioMax: 1.0,
     shadowSize: 512,
+    shadowsEnabled: false,
     usePost: false,
     useSSAO: false,
     useBloom: false,
+    useClouds: false,
     drawDistance: 240,
     fogNear: 75,
     fogFar: 230,
-    rainCount: 180
+    rainCount: 150
   },
   medium: {
     label: 'Orta',
-    pixelRatioMax: 1.4,
+    pixelRatioMax: 1.25,
     shadowSize: 1024,
+    shadowsEnabled: true,
     usePost: true,
     useSSAO: false,
     useBloom: true,
+    useClouds: true,
     drawDistance: 360,
     fogNear: 105,
     fogFar: 350,
-    rainCount: 480
+    rainCount: 360
   },
   ultra: {
     label: 'Ultra',
-    pixelRatioMax: 2.0,
+    pixelRatioMax: 1.5,
     shadowSize: 2048,
+    shadowsEnabled: true,
     usePost: true,
     useSSAO: true,
     useBloom: true,
-    drawDistance: 520,
+    useClouds: true,
+    drawDistance: 500,
     fogNear: 135,
-    fogFar: 495,
-    rainCount: 900
+    fogFar: 480,
+    rainCount: 700
   }
 };
+
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms))
+  ]);
+}
 
 /**
  * Core WebGPU-first / WebGL2-fallback renderer with TSL RenderPipeline (SSAO + Bloom),
@@ -50,7 +63,7 @@ export class Engine {
   constructor(canvas) {
     this.canvas = canvas;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.25, 520);
+    this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.25, 500);
 
     this.renderer = null;
     this.renderPipeline = null;
@@ -62,13 +75,13 @@ export class Engine {
     this.activeTier = this._detectInitialTier();
     this.qualityListeners = new Set();
 
-    // Auto FPS scaler tracking
+    // Auto FPS scaler tracking (measured on unclamped real frame delta)
     this._frameCount = 0;
     this._fpsAccum = 0;
     this.currentFPS = 60;
     this._lowFpsStreak = 0;
     this._highFpsStreak = 0;
-    this._warmupTimer = 3.0;
+    this._warmupTimer = 1.2;
     this._pipelineDisabledByError = false;
 
     // Resource tracking for leak prevention
@@ -87,10 +100,9 @@ export class Engine {
     if (isMobile) {
       return (cores >= 6 && mem >= 6) ? 'medium' : 'low';
     }
-    if (cores >= 6 && mem >= 8) {
-      return 'ultra';
-    }
-    return 'medium';
+    // Start at 'medium' on desktop for locked 60 FPS out-of-the-box without heavy SSAO overhead;
+    // users can still choose 'ultra' manually if desired.
+    return (cores >= 4 && mem >= 4) ? 'medium' : 'low';
   }
 
   async init(onProgress) {
@@ -103,10 +115,13 @@ export class Engine {
         antialias: true,
         powerPreference: 'high-performance'
       });
-      await this.renderer.init();
+      await withTimeout(this.renderer.init(), 4500, 'WebGPU init');
     } catch (err) {
       console.warn('WebGPU init fallback to WebGL2:', err);
       forceWebGL = true;
+      if (this.renderer) {
+        try { this.renderer.dispose(); } catch (_) {}
+      }
       this.renderer = new THREE.WebGPURenderer({
         canvas: this.canvas,
         antialias: true,
@@ -121,7 +136,7 @@ export class Engine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.04;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
 
@@ -139,6 +154,8 @@ export class Engine {
 
   setQualityMode(mode) {
     this.qualityMode = mode;
+    this._lowFpsStreak = 0;
+    this._highFpsStreak = 0;
     if (mode === 'auto') {
       this.applyQualityTier(this._detectInitialTier(), true);
     } else if (QUALITY_PRESETS[mode]) {
@@ -158,6 +175,7 @@ export class Engine {
     const dpr = Math.min(window.devicePixelRatio || 1, preset.pixelRatioMax);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.shadowMap.enabled = preset.shadowsEnabled;
 
     this.camera.far = preset.drawDistance;
     this.camera.updateProjectionMatrix();
@@ -193,24 +211,34 @@ export class Engine {
       if (preset.useSSAO) {
         scenePass.setMRT(mrt({
           output,
-          normal: normalView
+          normal: normalView,
+          emissive
         }));
 
         const scenePassColor = scenePass.getTextureNode('output');
         const scenePassDepth = scenePass.getTextureNode('depth');
         const scenePassNormal = scenePass.getTextureNode('normal');
+        const emissivePass = scenePass.getTextureNode('emissive');
 
         const aoPass = ssao(scenePassDepth, scenePassNormal, this.camera);
+        aoPass.resolutionScale = 0.5;
         aoPass.radius.value = 0.6;
         aoPass.intensity.value = 1.05;
         aoPass.bias.value = 0.03;
-        aoPass.samples.value = 10;
+        aoPass.samples.value = 6;
 
-        const bloomPass = bloom(scenePassColor, 0.24, 0.32, 1.38);
+        // Selective emissive bloom prevents white buildings/sky/clothes from blowing out
+        const bloomPass = bloom(emissivePass, 0.52, 0.42, 0.72);
         pipeline.outputNode = scenePassColor.mul(aoPass.r).add(bloomPass);
       } else {
+        scenePass.setMRT(mrt({
+          output,
+          emissive
+        }));
+
         const scenePassColor = scenePass.getTextureNode('output');
-        const bloomPass = bloom(scenePassColor, 0.20, 0.28, 1.40);
+        const emissivePass = scenePass.getTextureNode('emissive');
+        const bloomPass = bloom(emissivePass, 0.46, 0.38, 0.75);
         pipeline.outputNode = scenePassColor.add(bloomPass);
       }
 
@@ -226,7 +254,7 @@ export class Engine {
   async compileShaders() {
     try {
       if (typeof this.renderer.compileAsync === 'function') {
-        await this.renderer.compileAsync(this.scene, this.camera);
+        await withTimeout(this.renderer.compileAsync(this.scene, this.camera), 3500, 'Shader pre-compile');
       }
     } catch (err) {
       console.warn('Shader pre-compilation notice:', err);
@@ -247,12 +275,12 @@ export class Engine {
     this.renderer.setSize(width, height, false);
   }
 
-  updatePerformance(dt) {
+  updatePerformance(realDt) {
     this._frameCount++;
-    this._fpsAccum += dt;
+    this._fpsAccum += realDt;
 
     if (this._warmupTimer > 0) {
-      this._warmupTimer -= dt;
+      this._warmupTimer -= realDt;
       if (this._fpsAccum >= 0.5) {
         this.currentFPS = Math.round(this._frameCount / this._fpsAccum);
         this._frameCount = 0;
@@ -267,10 +295,10 @@ export class Engine {
       this._fpsAccum = 0;
 
       if (this.qualityMode === 'auto') {
-        if (this.currentFPS < 44) {
+        if (this.currentFPS < 46) {
           this._lowFpsStreak++;
           this._highFpsStreak = 0;
-          if (this._lowFpsStreak >= 3) {
+          if (this._lowFpsStreak >= 2) {
             this._lowFpsStreak = 0;
             if (this.activeTier === 'ultra') {
               this.applyQualityTier('medium');
@@ -278,11 +306,11 @@ export class Engine {
               this.applyQualityTier('low');
             }
           }
-        } else if (this.currentFPS >= 58) {
-          this._highFpsStreak++;
-          this._lowFpsStreak = 0;
         } else {
           this._lowFpsStreak = Math.max(0, this._lowFpsStreak - 1);
+          if (this.currentFPS >= 58) {
+            this._highFpsStreak++;
+          }
         }
       }
     }

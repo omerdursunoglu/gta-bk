@@ -1,19 +1,17 @@
 import * as THREE from 'three/webgpu';
+import { StaticMeshBatcher } from '../graphics/StaticMeshBatcher.js';
 
 /**
- * Builds the entire GTA 6 open-world city around BAKİ BİNASI:
- * - Asphalt roads with markings, crosswalks, raised sidewalks & curbs
- * - Animated cycling traffic lights & night-lit street lamps
- * - Glowing commercial storefronts, neon billboards, city blocks & Mediterranean villas
- * - Coastal Vice-style ocean promenade + animated water + distant green hills
- * - InstancedMesh palms, cypresses, street props & parked vehicles
+ * Builds the entire GTA 6 open-world city around BAKİ BİNASI with batched static geometry
+ * and InstancedMesh props/crosswalks for minimal draw calls.
  */
 export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
   const root = new THREE.Group();
   root.name = 'OpenWorldCity';
   const track = (r) => engine.trackDisposable(r);
+  const batcher = new StaticMeshBatcher(track);
 
-  // 1. Base Terrain (Mediterranean grassy countryside matching photo background)
+  // 1. Base Terrain
   const terrainMat = track(new THREE.MeshStandardMaterial({
     color: 0x76924a,
     map: textures.terrainMap,
@@ -26,23 +24,20 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
   terrain.receiveShadow = true;
   root.add(terrain);
 
-  // 2. Coastal Ocean Water along South Promenade (Z > 166)
-  const oceanGeo = track(new THREE.PlaneGeometry(750, 280, 48, 24));
-  const oceanMat = track(new THREE.MeshPhysicalMaterial({
+  // 2. Coastal Ocean Water along South Promenade (fast reflective StandardMaterial)
+  const oceanGeo = track(new THREE.PlaneGeometry(750, 280, 16, 8));
+  const oceanMat = track(new THREE.MeshStandardMaterial({
     color: 0x0f5d78,
     roughness: 0.14,
-    metalness: 0.15,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.12,
-    reflectivity: 0.95,
-    envMapIntensity: 1.8
+    metalness: 0.3,
+    envMapIntensity: 1.75
   }));
   const ocean = new THREE.Mesh(oceanGeo, oceanMat);
   ocean.rotation.x = -Math.PI / 2;
   ocean.position.set(0, -0.55, 304);
   root.add(ocean);
 
-  // Seawall & Beach Promenade at Z = 162..166
+  // Seawall & Sidewalk Material
   const sidewalkMat = track(new THREE.MeshStandardMaterial({
     color: 0xd0c9be,
     map: textures.paverMap,
@@ -52,11 +47,7 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
     metalness: 0.04
   }));
   atmosphere.registerWetMaterial(sidewalkMat, 0.84, 0.38, 0.18, 1.75);
-
-  const seawall = new THREE.Mesh(track(new THREE.BoxGeometry(500, 1.4, 8)), sidewalkMat);
-  seawall.position.set(0, 0.2, 163);
-  seawall.receiveShadow = true;
-  root.add(seawall);
+  batcher.addBox(500, 1.4, 8, sidewalkMat, 0, 0.2, 163, false, true);
 
   // 3. Road Network (Wet-responsive PBR Asphalt!)
   const asphaltMat = track(new THREE.MeshStandardMaterial({
@@ -81,112 +72,100 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
   }));
 
   const roadW = worldGrid.roadHalfWidth * 2; // 15m
+  const ewLineGeo = new THREE.PlaneGeometry(460, 0.25);
+  const nsLineGeo = new THREE.PlaneGeometry(0.25, 400);
 
-  // East-West Roads
+  // East-West Roads (batched)
   for (const rz of worldGrid.ewRoads) {
-    const roadMesh = new THREE.Mesh(track(new THREE.BoxGeometry(480, 0.08, roadW)), asphaltMat);
-    roadMesh.position.set(0, 0.01, rz);
-    roadMesh.receiveShadow = true;
-    root.add(roadMesh);
-
-    // Center yellow double line
-    const line = new THREE.Mesh(track(new THREE.PlaneGeometry(460, 0.25)), yellowLineMat);
-    line.rotation.x = -Math.PI / 2;
-    line.position.set(0, 0.06, rz);
-    root.add(line);
-
-    // Curbs & Sidewalks along both sides of EW roads
+    batcher.addBox(480, 0.08, roadW, asphaltMat, 0, 0.01, rz, false, true);
+    batcher.addGeometry(ewLineGeo, yellowLineMat, 0, 0.06, rz, -Math.PI / 2, 0, 0, 1, 1, 1, false, false);
     for (const side of [-1, 1]) {
-      const sw = new THREE.Mesh(track(new THREE.BoxGeometry(470, 0.18, 3.6)), sidewalkMat);
-      sw.position.set(0, 0.08, rz + side * (roadW * 0.5 + 1.8));
-      sw.receiveShadow = true;
-      root.add(sw);
+      batcher.addBox(470, 0.18, 3.6, sidewalkMat, 0, 0.08, rz + side * (roadW * 0.5 + 1.8), false, true);
     }
   }
 
-  // North-South Roads
+  // North-South Roads (batched)
   for (const rx of worldGrid.nsRoads) {
-    const roadMesh = new THREE.Mesh(track(new THREE.BoxGeometry(roadW, 0.08, 420)), asphaltMat);
-    roadMesh.position.set(rx, 0.012, 0);
-    roadMesh.receiveShadow = true;
-    root.add(roadMesh);
-
-    const line = new THREE.Mesh(track(new THREE.PlaneGeometry(0.25, 400)), yellowLineMat);
-    line.rotation.x = -Math.PI / 2;
-    line.position.set(rx, 0.062, 0);
-    root.add(line);
-
+    batcher.addBox(roadW, 0.08, 420, asphaltMat, rx, 0.012, 0, false, true);
+    batcher.addGeometry(nsLineGeo, yellowLineMat, rx, 0.062, 0, -Math.PI / 2, 0, 0, 1, 1, 1, false, false);
     for (const side of [-1, 1]) {
-      const sw = new THREE.Mesh(track(new THREE.BoxGeometry(3.6, 0.18, 410)), sidewalkMat);
-      sw.position.set(rx + side * (roadW * 0.5 + 1.8), 0.08, 0);
-      sw.receiveShadow = true;
-      root.add(sw);
+      batcher.addBox(3.6, 0.18, 410, sidewalkMat, rx + side * (roadW * 0.5 + 1.8), 0.08, 0, false, true);
     }
   }
+  ewLineGeo.dispose();
+  nsLineGeo.dispose();
 
-  // Crosswalks at every intersection
+  // Crosswalks at every intersection (1 InstancedMesh instead of 224 meshes!)
   const cwGeo = track(new THREE.PlaneGeometry(2.8, 0.75));
+  const cwCount = worldGrid.nsRoads.length * worldGrid.ewRoads.length * 7 * 2;
+  const cwInst = new THREE.InstancedMesh(cwGeo, stripeMat, cwCount);
+  const dummy = new THREE.Object3D();
+  let cwIdx = 0;
   for (const rx of worldGrid.nsRoads) {
     for (const rz of worldGrid.ewRoads) {
       for (let s = -4.5; s <= 4.5; s += 1.5) {
-        const cw1 = new THREE.Mesh(cwGeo, stripeMat);
-        cw1.rotation.x = -Math.PI / 2;
-        cw1.position.set(rx + s, 0.068, rz - roadW * 0.5 - 1.5);
-        cw1.rotation.z = Math.PI / 2;
-        root.add(cw1);
+        dummy.position.set(rx + s, 0.068, rz - roadW * 0.5 - 1.5);
+        dummy.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        cwInst.setMatrixAt(cwIdx++, dummy.matrix);
 
-        const cw2 = new THREE.Mesh(cwGeo, stripeMat);
-        cw2.rotation.x = -Math.PI / 2;
-        cw2.position.set(rx + s, 0.068, rz + roadW * 0.5 + 1.5);
-        cw2.rotation.z = Math.PI / 2;
-        root.add(cw2);
+        dummy.position.set(rx + s, 0.068, rz + roadW * 0.5 + 1.5);
+        dummy.updateMatrix();
+        cwInst.setMatrixAt(cwIdx++, dummy.matrix);
       }
     }
   }
+  cwInst.count = cwIdx;
+  root.add(cwInst);
 
-  // 4. Cycling Traffic Lights at Key Intersections
+  // 4. Cycling Traffic Lights (shared axis materials + batched poles/housings/bulbs!)
   const poleMat = track(new THREE.MeshStandardMaterial({ color: 0x22262d, roughness: 0.45, metalness: 0.78 }));
   const housingMat = track(new THREE.MeshStandardMaterial({ color: 0x15181e, roughness: 0.5, metalness: 0.5 }));
-  const tlPoleGeo = track(new THREE.CylinderGeometry(0.11, 0.14, 5.4, 8));
-  const tlArmGeo = track(new THREE.BoxGeometry(2.8, 0.14, 0.14));
-  const tlBoxGeo = track(new THREE.BoxGeometry(0.42, 1.15, 0.35));
-  const bulbGeo = track(new THREE.SphereGeometry(0.11, 8, 8));
+  const tlPoleGeo = new THREE.CylinderGeometry(0.11, 0.14, 5.4, 7);
+  const tlArmGeo = new THREE.BoxGeometry(2.8, 0.14, 0.14);
+  const tlBoxGeo = new THREE.BoxGeometry(0.42, 1.15, 0.35);
+  const bulbGeo = new THREE.SphereGeometry(0.11, 6, 6);
+
+  const axisMats = {
+    ns: {
+      redMat: track(new THREE.MeshStandardMaterial({ color: 0xff2b40, emissive: 0xff2b40, emissiveIntensity: 0.1 })),
+      yellowMat: track(new THREE.MeshStandardMaterial({ color: 0xffbe2b, emissive: 0xffbe2b, emissiveIntensity: 0.1 })),
+      greenMat: track(new THREE.MeshStandardMaterial({ color: 0x26f275, emissive: 0x26f275, emissiveIntensity: 3.2 }))
+    },
+    ew: {
+      redMat: track(new THREE.MeshStandardMaterial({ color: 0xff2b40, emissive: 0xff2b40, emissiveIntensity: 3.2 })),
+      yellowMat: track(new THREE.MeshStandardMaterial({ color: 0xffbe2b, emissive: 0xffbe2b, emissiveIntensity: 0.1 })),
+      greenMat: track(new THREE.MeshStandardMaterial({ color: 0x26f275, emissive: 0x26f275, emissiveIntensity: 0.1 }))
+    }
+  };
+  worldGrid.trafficLights.push(
+    { axis: 'ns', state: 'green', ...axisMats.ns },
+    { axis: 'ew', state: 'red', ...axisMats.ew }
+  );
 
   const addTrafficLight = (x, z, rotY, axis) => {
-    const g = new THREE.Group();
-    g.position.set(x, 0, z);
-    g.rotation.y = rotY;
+    const c = Math.cos(rotY);
+    const s = Math.sin(rotY);
+    const toWorld = (lx, ly, lz) => [x + lx * c + lz * s, ly, z - lx * s + lz * c];
 
-    const pole = new THREE.Mesh(tlPoleGeo, poleMat);
-    pole.position.y = 2.7;
-    pole.castShadow = true;
-    g.add(pole);
+    batcher.addGeometry(tlPoleGeo, poleMat, x, 2.7, z, 0, rotY, 0, 1, 1, 1, false, true);
+    const [ax, ay, az] = toWorld(1.3, 5.1, 0);
+    batcher.addGeometry(tlArmGeo, poleMat, ax, ay, az, 0, rotY, 0, 1, 1, 1, false, false);
+    const [bx, by, bz] = toWorld(2.2, 4.7, 0);
+    batcher.addGeometry(tlBoxGeo, housingMat, bx, by, bz, 0, rotY, 0, 1, 1, 1, false, false);
 
-    const arm = new THREE.Mesh(tlArmGeo, poleMat);
-    arm.position.set(1.3, 5.1, 0);
-    g.add(arm);
+    const mats = axisMats[axis];
+    for (const faceZ of [0.18, -0.18]) {
+      const [rx, ry, rz] = toWorld(2.2, 5.02, faceZ);
+      const [yx, yy, yz] = toWorld(2.2, 4.7, faceZ);
+      const [gx, gy, gz] = toWorld(2.2, 4.38, faceZ);
+      batcher.addGeometry(bulbGeo, mats.redMat, rx, ry, rz, 0, rotY, 0, 1, 1, 1, false, false);
+      batcher.addGeometry(bulbGeo, mats.yellowMat, yx, yy, yz, 0, rotY, 0, 1, 1, 1, false, false);
+      batcher.addGeometry(bulbGeo, mats.greenMat, gx, gy, gz, 0, rotY, 0, 1, 1, 1, false, false);
+    }
 
-    const box = new THREE.Mesh(tlBoxGeo, housingMat);
-    box.position.set(2.2, 4.7, 0);
-    g.add(box);
-
-    const redMat = track(new THREE.MeshStandardMaterial({ color: 0xff2b40, emissive: 0xff2b40, emissiveIntensity: 0.1 }));
-    const yellowMat = track(new THREE.MeshStandardMaterial({ color: 0xffbe2b, emissive: 0xffbe2b, emissiveIntensity: 0.1 }));
-    const greenMat = track(new THREE.MeshStandardMaterial({ color: 0x26f275, emissive: 0x26f275, emissiveIntensity: 0.1 }));
-
-    const rMesh = new THREE.Mesh(bulbGeo, redMat); rMesh.position.set(2.2, 5.02, 0.18);
-    const yMesh = new THREE.Mesh(bulbGeo, yellowMat); yMesh.position.set(2.2, 4.7, 0.18);
-    const gMesh = new THREE.Mesh(bulbGeo, greenMat); gMesh.position.set(2.2, 4.38, 0.18);
-    const rMeshB = rMesh.clone(); rMeshB.position.z = -0.18;
-    const yMeshB = yMesh.clone(); yMeshB.position.z = -0.18;
-    const gMeshB = gMesh.clone(); gMeshB.position.z = -0.18;
-    g.add(rMesh, yMesh, gMesh, rMeshB, yMeshB, gMeshB);
-
-    root.add(g);
     worldGrid.addCircleCollider(x, z, 0.25, 5.5);
-    worldGrid.trafficLights.push({
-      x, z, axis, state: 'green', redMat, yellowMat, greenMat
-    });
   };
 
   for (const rx of [-60, 60]) {
@@ -195,6 +174,10 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
       addTrafficLight(rx + 9.2, rz - 9.2, Math.PI / 2, 'ew');
     }
   }
+  tlPoleGeo.dispose();
+  tlArmGeo.dispose();
+  tlBoxGeo.dispose();
+  bulbGeo.dispose();
 
   // 5. Instanced Street Lamps along Boulevards + Dynamic Night Glow Bulbs + Key Real Lights
   const lampBulbMat = track(new THREE.MeshStandardMaterial({
@@ -218,13 +201,11 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
     lampPositions.push([60 - 9.3, z, Math.PI / 2]);
   }
 
-  const lampPostGeo = track(new THREE.CylinderGeometry(0.08, 0.13, 6.2, 8));
+  const lampPostGeo = track(new THREE.CylinderGeometry(0.08, 0.13, 6.2, 6));
   const lampHeadGeo = track(new THREE.BoxGeometry(0.9, 0.16, 0.38));
   const lampPostsInst = new THREE.InstancedMesh(lampPostGeo, poleMat, lampPositions.length);
   const lampHeadsInst = new THREE.InstancedMesh(lampHeadGeo, lampBulbMat, lampPositions.length);
-  lampPostsInst.castShadow = true;
 
-  const dummy = new THREE.Object3D();
   lampPositions.forEach(([lx, lz, rotY], idx) => {
     dummy.position.set(lx, 3.1, lz);
     dummy.rotation.set(0, rotY, 0);
@@ -240,7 +221,7 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
   });
   root.add(lampPostsInst, lampHeadsInst);
 
-  // Add real PointLights on Baki Boulevard street lamps (budgeted to 8 key lights for 60fps!)
+  // Real PointLights on Baki Boulevard street lamps (distance-culled by Atmosphere)
   [-45, -15, 15, 45].forEach((lx) => {
     const pl = new THREE.PointLight(0xffcb80, 0, 26, 1.7);
     pl.position.set(lx, 6.0, 35.2);
@@ -248,25 +229,21 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
     atmosphere.registerNightLight(pl, 5.5);
   });
 
-  // 6. Instanced Palm Trees & Mediterranean Cypresses + Lush Trees (zero perf bottleneck!)
+  // 6. Instanced Palm Trees & Mediterranean Cypresses + Lush Trees
   const palmPositions = [];
   const cypressPositions = [];
   const roundTreePositions = [];
 
-  // Courtyard front palms (matching the bottom edge of the photo!)
   [-24, -14, -5, 5, 14, 24].forEach((px) => palmPositions.push([px, 31.5, 0.72]));
-  // Coastal promenade & main avenue palms
   for (let x = -195; x <= 195; x += 18) {
     palmPositions.push([x, 156, 1.0 + (Math.abs(x * 7) % 5) * 0.08]);
     if (Math.abs(x) > 42 && Math.abs(x - 60) > 12 && Math.abs(x + 60) > 12 && Math.abs(x - 140) > 12 && Math.abs(x + 140) > 12) {
       palmPositions.push([x, 54.5, 0.95]);
     }
   }
-  // Cypress & Mediterranean trees around Baki campus and countryside hills
   for (let i = 0; i < 65; i++) {
     const rx = ((i * 73) % 410) - 205;
     const rz = ((i * 137) % 330) - 205;
-    // Skip roads & Baki campus footprint
     if (Math.abs(rx) < 48 && rz > -34 && rz < 38) continue;
     if (worldGrid.nsRoads.some((r) => Math.abs(rx - r) < 13)) continue;
     if (worldGrid.ewRoads.some((r) => Math.abs(rz - r) < 13)) continue;
@@ -274,15 +251,13 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
     else roundTreePositions.push([rx, rz, 0.9 + (i % 3) * 0.25]);
   }
 
-  // Palm InstancedMesh (Trunk + Crown Fronds)
-  const palmTrunkGeo = track(new THREE.CylinderGeometry(0.18, 0.34, 6.8, 7));
+  const palmTrunkGeo = track(new THREE.CylinderGeometry(0.18, 0.34, 6.8, 6));
   const palmTrunkMat = track(new THREE.MeshStandardMaterial({ color: 0x735b46, roughness: 0.92 }));
   const palmCrownGeo = track(new THREE.ConeGeometry(2.6, 1.7, 7));
   const palmCrownMat = track(new THREE.MeshStandardMaterial({ color: 0x3b7b34, roughness: 0.8 }));
 
   const palmTrunks = new THREE.InstancedMesh(palmTrunkGeo, palmTrunkMat, palmPositions.length);
   const palmCrowns = new THREE.InstancedMesh(palmCrownGeo, palmCrownMat, palmPositions.length);
-  palmTrunks.castShadow = true;
   palmCrowns.castShadow = true;
 
   palmPositions.forEach(([x, z, sc], idx) => {
@@ -301,8 +276,7 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
   });
   root.add(palmTrunks, palmCrowns);
 
-  // Cypress & Mediterranean round trees
-  const cypGeo = track(new THREE.ConeGeometry(1.1, 5.8, 8));
+  const cypGeo = track(new THREE.ConeGeometry(1.1, 5.8, 7));
   const cypMat = track(new THREE.MeshStandardMaterial({ color: 0x2d5a29, roughness: 0.88 }));
   const cypInst = new THREE.InstancedMesh(cypGeo, cypMat, cypressPositions.length);
   cypInst.castShadow = true;
@@ -316,8 +290,8 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
   });
   root.add(cypInst);
 
-  const rndTrunkGeo = track(new THREE.CylinderGeometry(0.22, 0.3, 2.4, 7));
-  const rndTopGeo = track(new THREE.DodecahedronGeometry(2.0, 1));
+  const rndTrunkGeo = track(new THREE.CylinderGeometry(0.22, 0.3, 2.4, 6));
+  const rndTopGeo = track(new THREE.DodecahedronGeometry(2.0, 0));
   const rndTopMat = track(new THREE.MeshStandardMaterial({ color: 0x4b7e34, roughness: 0.84 }));
   const rndTrunks = new THREE.InstancedMesh(rndTrunkGeo, palmTrunkMat, roundTreePositions.length);
   const rndTops = new THREE.InstancedMesh(rndTopGeo, rndTopMat, roundTreePositions.length);
@@ -336,7 +310,7 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
   });
   root.add(rndTrunks, rndTops);
 
-  // 7. City Buildings, Glowing Storefronts & Mediterranean Terracotta Villas
+  // 7. City Buildings, Glowing Storefronts & Mediterranean Terracotta Villas (batched!)
   const villaWallMat = track(new THREE.MeshStandardMaterial({
     color: 0xf0ece2,
     map: textures.stuccoMap,
@@ -359,93 +333,77 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
   }));
   atmosphere.registerNightEmissive(winGlowMat, 0.08, 1.25);
 
+  const villaRoofProto = new THREE.ConeGeometry(1, 2.5, 4);
   const addVilla = (x, z, w, d, floors) => {
     const h = floors * 3.4;
-    const body = new THREE.Mesh(track(new THREE.BoxGeometry(w, h, d)), villaWallMat);
-    body.position.set(x, h * 0.5, z);
-    body.castShadow = true;
-    body.receiveShadow = true;
-    root.add(body);
-
-    const win = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.12, h * 0.68, d * 0.72)), winGlowMat);
-    win.position.set(x, h * 0.52, z);
-    root.add(win);
-
-    const roof = new THREE.Mesh(track(new THREE.ConeGeometry(Math.max(w, d) * 0.76, 2.5, 4)), terracottaMat);
-    roof.rotation.y = Math.PI / 4;
-    roof.scale.set(w / Math.max(w, d), 1, d / Math.max(w, d));
-    roof.position.set(x, h + 1.25, z);
-    roof.castShadow = true;
-    root.add(roof);
-
+    batcher.addBox(w, h, d, villaWallMat, x, h * 0.5, z, true, true);
+    batcher.addBox(w + 0.12, h * 0.68, d * 0.72, winGlowMat, x, h * 0.52, z, false, false);
+    const maxDim = Math.max(w, d);
+    batcher.addGeometry(
+      villaRoofProto,
+      terracottaMat,
+      x, h + 1.25, z,
+      0, Math.PI / 4, 0,
+      w * 0.76, 1, d * 0.76,
+      true, true
+    );
     worldGrid.addBoxCollider(x - w * 0.5, x + w * 0.5, z - d * 0.5, z + d * 0.5, h + 2.5, 'villa');
   };
 
-  // Suburban villas in background north & sides (matching photo horizon!)
   [
     [-95, -88, 13, 11, 3], [-18, -86, 15, 11, 3], [22, -88, 12, 10, 3], [96, -86, 14, 12, 4],
     [-96, -165, 16, 12, 4], [-25, -168, 14, 12, 3], [32, -166, 16, 13, 4], [104, -168, 14, 12, 3],
     [-178, -92, 14, 12, 3], [-178, -12, 15, 12, 3], [178, -90, 14, 12, 3], [178, -8, 15, 13, 4]
   ].forEach(([x, z, w, d, fl]) => addVilla(x, z, w, d, fl));
+  villaRoofProto.dispose();
 
-  // Commercial Downtown & Storefront Buildings facing Baki Bulvarı & South Blocks
-  const addCommercialBlock = (x, z, w, d, h, storeTex, mat) => {
-    const b = new THREE.Mesh(track(new THREE.BoxGeometry(w, h, d)), mat);
-    b.position.set(x, h * 0.5, z);
-    b.castShadow = true;
-    b.receiveShadow = true;
-    root.add(b);
+  const storeMats = textures.storefronts.map((storeTex) => {
+    const mat = track(new THREE.MeshStandardMaterial({
+      map: storeTex,
+      emissiveMap: storeTex,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.22,
+      roughness: 0.15,
+      metalness: 0.25,
+      envMapIntensity: 1.6
+    }));
+    atmosphere.registerNightEmissive(mat, 0.22, 1.85);
+    return mat;
+  });
 
-    // Reflective glass facade bands
-    const gl = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.14, h - 4.4, d + 0.14)), winGlowMat);
-    gl.position.set(x, h * 0.5 + 1.6, z);
-    root.add(gl);
+  const addCommercialBlock = (x, z, w, d, h, storeIndex, mat) => {
+    batcher.addBox(w, h, d, mat, x, h * 0.5, z, true, true);
+    batcher.addBox(w + 0.14, h - 4.4, d + 0.14, winGlowMat, x, h * 0.5 + 1.6, z, false, false);
 
-    // Ground floor glowing storefront window facing road
-    if (storeTex) {
-      const storeMat = track(new THREE.MeshStandardMaterial({
-        map: storeTex,
-        emissiveMap: storeTex,
-        emissive: new THREE.Color(0xffffff),
-        emissiveIntensity: 0.22,
-        roughness: 0.15,
-        metalness: 0.25,
-        envMapIntensity: 1.6
-      }));
-      atmosphere.registerNightEmissive(storeMat, 0.22, 1.85);
-      const sf = new THREE.Mesh(track(new THREE.PlaneGeometry(w * 0.86, 3.6)), storeMat);
-      sf.position.set(x, 2.0, z - d * 0.5 - 0.08);
-      sf.rotation.y = Math.PI;
-      root.add(sf);
+    if (storeIndex >= 0) {
+      const sfGeo = new THREE.PlaneGeometry(w * 0.86, 3.6);
+      batcher.addGeometry(sfGeo, storeMats[storeIndex], x, 2.0, z - d * 0.5 - 0.08, 0, Math.PI, 0, 1, 1, 1, false, false);
+      sfGeo.dispose();
     }
 
     worldGrid.addBoxCollider(x - w * 0.5, x + w * 0.5, z - d * 0.5, z + d * 0.5, h, 'commercial');
   };
 
-  addCommercialBlock(-24, 82, 26, 22, 18, textures.storefronts[0], towerMatA);
-  addCommercialBlock(24, 82, 26, 22, 22, textures.storefronts[1], towerMatB);
-  addCommercialBlock(-100, 82, 28, 22, 26, textures.storefronts[2], towerMatA);
-  addCommercialBlock(100, 82, 28, 22, 24, textures.storefronts[0], towerMatB);
-  addCommercialBlock(-100, 0, 26, 32, 16, textures.storefronts[1], towerMatB);
-  addCommercialBlock(100, 0, 26, 32, 20, textures.storefronts[2], towerMatA);
-  addCommercialBlock(-182, 82, 24, 24, 15, textures.storefronts[0], towerMatB);
-  addCommercialBlock(182, 82, 24, 24, 19, textures.storefronts[1], towerMatA);
+  addCommercialBlock(-24, 82, 26, 22, 18, 0, towerMatA);
+  addCommercialBlock(24, 82, 26, 22, 22, 1, towerMatB);
+  addCommercialBlock(-100, 82, 28, 22, 26, 2, towerMatA);
+  addCommercialBlock(100, 82, 28, 22, 24, 0, towerMatB);
+  addCommercialBlock(-100, 0, 26, 32, 16, 1, towerMatB);
+  addCommercialBlock(100, 0, 26, 32, 20, 2, towerMatA);
+  addCommercialBlock(-182, 82, 24, 24, 15, 0, towerMatB);
+  addCommercialBlock(182, 82, 24, 24, 19, 1, towerMatA);
 
   // 8. Neon Billboards along Boulevard
-  const bbPostGeo = track(new THREE.CylinderGeometry(0.28, 0.34, 7.5, 8));
-  const addBillboard = (x, z, rotY, tex) => {
-    const g = new THREE.Group();
-    g.position.set(x, 0, z);
-    g.rotation.y = rotY;
-    const p = new THREE.Mesh(bbPostGeo, poleMat);
-    p.position.y = 3.75;
-    p.castShadow = true;
-    g.add(p);
+  const bbPostGeo = new THREE.CylinderGeometry(0.28, 0.34, 7.5, 8);
+  const bbFrameGeo = new THREE.BoxGeometry(10.6, 5.4, 0.45);
+  const bbFaceGeo = new THREE.PlaneGeometry(10.0, 4.9);
+  const bbFrameMat = track(new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.5, metalness: 0.7 }));
 
-    const frame = new THREE.Mesh(track(new THREE.BoxGeometry(10.6, 5.4, 0.45)), darkMetalMatForFrame());
-    frame.position.y = 8.4;
-    frame.castShadow = true;
-    g.add(frame);
+  const addBillboard = (x, z, rotY, tex) => {
+    const s = Math.sin(rotY);
+    const c = Math.cos(rotY);
+    batcher.addGeometry(bbPostGeo, poleMat, x, 3.75, z, 0, rotY, 0, 1, 1, 1, true, true);
+    batcher.addGeometry(bbFrameGeo, bbFrameMat, x, 8.4, z, 0, rotY, 0, 1, 1, 1, true, true);
 
     const screenMat = track(new THREE.MeshStandardMaterial({
       map: tex,
@@ -455,35 +413,28 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
       roughness: 0.25
     }));
     atmosphere.registerNightEmissive(screenMat, 0.45, 2.4);
-    const face = new THREE.Mesh(track(new THREE.PlaneGeometry(10.0, 4.9)), screenMat);
-    face.position.set(0, 8.4, 0.24);
-    g.add(face);
-    const back = face.clone();
-    back.rotation.y = Math.PI;
-    back.position.z = -0.24;
-    g.add(back);
 
-    root.add(g);
+    batcher.addGeometry(bbFaceGeo, screenMat, x + s * 0.24, 8.4, z + c * 0.24, 0, rotY, 0, 1, 1, 1, false, false);
+    batcher.addGeometry(bbFaceGeo, screenMat, x - s * 0.24, 8.4, z - c * 0.24, 0, rotY + Math.PI, 0, 1, 1, 1, false, false);
+
     worldGrid.addCircleCollider(x, z, 0.45, 8);
   };
-
-  function darkMetalMatForFrame() {
-    return track(new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.5, metalness: 0.7 }));
-  }
 
   addBillboard(-45, 57, 0.22, textures.billboards[0]);
   addBillboard(45, 57, -0.22, textures.billboards[1]);
   addBillboard(86, 146, -0.35, textures.billboards[2]);
+  bbPostGeo.dispose();
+  bbFrameGeo.dispose();
+  bbFaceGeo.dispose();
 
-  // 9. Street Trash Bins & Benches (InstancedMesh)
-  const binGeo = track(new THREE.CylinderGeometry(0.28, 0.24, 0.9, 8));
+  // 9. Street Trash Bins (InstancedMesh, no shadows on tiny bins)
+  const binGeo = track(new THREE.CylinderGeometry(0.28, 0.24, 0.9, 7));
   const binMat = track(new THREE.MeshStandardMaterial({ color: 0x2c6e49, roughness: 0.55, metalness: 0.35 }));
   const binCoords = [
     [-34, 34.8], [-12, 34.8], [12, 34.8], [34, 34.8],
     [-40, 53.2], [0, 53.2], [40, 53.2], [-30, 139.2], [30, 139.2]
   ];
   const binsInst = new THREE.InstancedMesh(binGeo, binMat, binCoords.length);
-  binsInst.castShadow = true;
   binCoords.forEach(([bx, bz], i) => {
     dummy.position.set(bx, 0.55, bz);
     dummy.rotation.set(0, 0, 0);
@@ -504,10 +455,12 @@ export function buildOpenWorldCity(engine, atmosphere, textures, worldGrid) {
     { x: 12, z: 135, rotY: Math.PI / 2, type: 'suv' }
   );
 
+  // Flush all batched city meshes
+  batcher.flush(root);
+
   return {
     group: root,
     update(time) {
-      // Gentle coastal swell shimmer
       ocean.position.y = -0.58 + Math.sin(time * 1.1) * 0.08;
     }
   };

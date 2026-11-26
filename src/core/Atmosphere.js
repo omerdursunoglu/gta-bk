@@ -33,7 +33,7 @@ const PRESET_STATES = [
 ];
 
 /**
- * Dynamic Day/Night cycle (with Vice City sunset glow), calibrated TSL SkyMesh,
+ * Dynamic Day/Night cycle (with Vice City sunset glow), HDR-compressed TSL SkyMesh,
  * PMREM HDRI baking, wet asphalt shader responsiveness, and camera-focused rain + splashes.
  */
 export class Atmosphere {
@@ -50,18 +50,19 @@ export class Atmosphere {
     this.nightFactor = 0; // 0 = day, 1 = full night
     this.sunsetFactor = 0; // 0..1 peak at sunset/sunrise
 
-    this.sunDirection = new THREE.Vector3(0.4, 0.7, 0.5).normalize();
+    this.sunDirection = new THREE.Vector3(0.4, 0.7, -0.45).normalize();
 
     this.sky = null;
     this.sunLight = null;
     this.hemiLight = null;
 
     // Shared TSL SkyMesh calibration uniforms
-    this._uSkyScale = uniform(0.42);
+    this._uSkyScale = uniform(0.92);
     this._uSkyTint = uniform(new THREE.Color('#eef7ff'));
+    this._uSunsetAmount = uniform(0.0);
     this._uNightAmount = uniform(0.0);
-    this._uNightHorizon = uniform(new THREE.Color('#142244'));
-    this._uNightZenith = uniform(new THREE.Color('#050a1a'));
+    this._uNightHorizon = uniform(new THREE.Color('#223b73'));
+    this._uNightZenith = uniform(new THREE.Color('#081026'));
     this._uStarVisibility = uniform(0.0);
 
     // PMREM caching
@@ -95,19 +96,19 @@ export class Atmosphere {
     this._tempColorB = new THREE.Color();
 
     // Reusable palette colors (zero per-frame GC allocations)
-    this._fogColorDay = new THREE.Color('#9fc4e2');
-    this._fogColorSunset = new THREE.Color('#cf7c8f');
-    this._fogColorNight = new THREE.Color('#101b36');
-    this._fogColorRainDay = new THREE.Color('#58687a');
-    this._fogColorRainNight = new THREE.Color('#0f1729');
+    this._fogColorDay = new THREE.Color('#9ec4e4');
+    this._fogColorSunset = new THREE.Color('#d6788e');
+    this._fogColorNight = new THREE.Color('#192a52');
+    this._fogColorRainDay = new THREE.Color('#526273');
+    this._fogColorRainNight = new THREE.Color('#101829');
 
     this._skyTintDay = new THREE.Color('#eef7ff');
-    this._skyTintSunset = new THREE.Color('#ffd0de');
-    this._skyTintRain = new THREE.Color('#73889e');
-    this._nightHorizonClear = new THREE.Color('#142244');
-    this._nightHorizonRain = new THREE.Color('#10182b');
-    this._nightZenithClear = new THREE.Color('#050a1a');
-    this._nightZenithRain = new THREE.Color('#050914');
+    this._skyTintSunset = new THREE.Color('#ffbfd0');
+    this._skyTintRain = new THREE.Color('#6c8096');
+    this._nightHorizonClear = new THREE.Color('#223b73');
+    this._nightHorizonRain = new THREE.Color('#141e33');
+    this._nightZenithClear = new THREE.Color('#081026');
+    this._nightZenithRain = new THREE.Color('#060a14');
 
     this._sunColorDay = new THREE.Color('#fff5e3');
     this._sunColorSunset = new THREE.Color('#ff844f');
@@ -117,22 +118,24 @@ export class Atmosphere {
 
     this._hemiSkyDay = new THREE.Color('#9ed2ff');
     this._hemiSkySunset = new THREE.Color('#d889b8');
-    this._hemiSkyRain = new THREE.Color('#6f8399');
-    this._hemiSkyNight = new THREE.Color('#1f3060');
+    this._hemiSkyRain = new THREE.Color('#687c91');
+    this._hemiSkyNight = new THREE.Color('#243870');
     this._hemiSkyNightRain = new THREE.Color('#192642');
 
     this._hemiGndDay = new THREE.Color('#6c6252');
     this._hemiGndSunset = new THREE.Color('#5e3c4c');
-    this._hemiGndRain = new THREE.Color('#3b434d');
-    this._hemiGndNight = new THREE.Color('#0d1222');
+    this._hemiGndRain = new THREE.Color('#39414a');
+    this._hemiGndNight = new THREE.Color('#0f1526');
     this._hemiGndNightRain = new THREE.Color('#0b0f1a');
 
     this._envGndDay = new THREE.Color('#4a5042');
     this._envGndRain = new THREE.Color('#2d353e');
     this._envGndNight = new THREE.Color('#111624');
 
-    this._rainColorDay = new THREE.Color('#89a8c4');
-    this._rainColorNight = new THREE.Color('#cde8ff');
+    this._rainColorDay = new THREE.Color('#c2daf0');
+    this._rainColorNight = new THREE.Color('#d4ecff');
+    this._splashColorDay = new THREE.Color('#5c738a');
+    this._splashColorNight = new THREE.Color('#cce6ff');
 
     this._initLightingAndSky();
     this._initRainSystem();
@@ -146,6 +149,7 @@ export class Atmosphere {
     const baseColorNode = skyMesh.material.colorNode;
     const uSkyScale = this._uSkyScale;
     const uSkyTint = this._uSkyTint;
+    const uSunsetAmount = this._uSunsetAmount;
     const uNightAmount = this._uNightAmount;
     const uNightHorizon = this._uNightHorizon;
     const uNightZenith = this._uNightZenith;
@@ -156,19 +160,28 @@ export class Atmosphere {
       const dir = normalize(positionWorld.sub(cameraPosition));
       const up = clamp(dir.y, 0.0, 1.0);
 
-      // Calibrate Preetham physical HDR radiance so sky & clouds stay vibrant without blooming out
-      const scaled = base.rgb.mul(uSkyScale).mul(uSkyTint);
+      // Soft Reinhard HDR compression keeps Preetham horizon peaks (10-40+) bounded
+      // so sunny/rainy skies stay crisp and atmospheric instead of blowing out white.
+      const compressed = base.rgb.div(base.rgb.add(1.0));
+      const scaled = compressed.mul(uSkyScale).mul(uSkyTint);
+
+      // Vice City warm coral-orange sunset horizon band
+      const horizonBand = smoothstep(0.45, 0.0, up);
+      const sunsetGlow = mix(vec3(0.48, 0.14, 0.42), vec3(0.95, 0.44, 0.24), smoothstep(0.32, 0.0, up));
+      const withSunset = scaled.add(sunsetGlow.mul(horizonBand).mul(uSunsetAmount).mul(0.55));
+
+      // Night sky twilight gradient
       const nightDome = mix(uNightHorizon, uNightZenith, pow(up, 0.55));
-      let finalRgb = scaled.add(nightDome.mul(uNightAmount));
+      let finalRgb = mix(withSunset, withSunset.add(nightDome), uNightAmount);
 
       if (includeStars) {
-        const starGrid = dir.div(max(dir.y, 0.16)).xz.mul(72.0);
+        const starGrid = dir.div(max(dir.y, 0.12)).xz.mul(68.0);
         const cell = floor(starGrid);
         const local = fract(starGrid).sub(0.5);
         const hash = fract(sin(dot(cell, vec2(127.1, 311.7))).mul(43758.5453));
-        const starDot = step(0.968, hash).mul(smoothstep(0.28, 0.04, length(local)));
-        const horizonMask = smoothstep(0.06, 0.36, dir.y).mul(uStarVisibility);
-        finalRgb = finalRgb.add(vec3(0.84, 0.91, 1.0).mul(starDot).mul(horizonMask).mul(0.85));
+        const starDot = step(0.955, hash).mul(smoothstep(0.32, 0.04, length(local)));
+        const horizonMask = smoothstep(0.04, 0.28, dir.y).mul(uStarVisibility);
+        finalRgb = finalRgb.add(vec3(0.86, 0.92, 1.0).mul(starDot).mul(horizonMask).mul(0.95));
       }
 
       return vec4(finalRgb, base.a);
@@ -182,12 +195,12 @@ export class Atmosphere {
     this.scene.add(this.sky);
 
     const preset = this.engine.getPreset();
-    this.scene.fog = new THREE.Fog(0x9fc4e2, preset.fogNear, preset.fogFar);
+    this.scene.fog = new THREE.Fog(0x9ec4e4, preset.fogNear, preset.fogFar);
 
-    this.hemiLight = new THREE.HemisphereLight(0x9ed2ff, 0x6c6252, 0.58);
+    this.hemiLight = new THREE.HemisphereLight(0x9ed2ff, 0x6c6252, 0.54);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff5e3, 1.55);
+    this.sunLight = new THREE.DirectionalLight(0xfff5e3, 1.45);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 260;
@@ -220,11 +233,11 @@ export class Atmosphere {
   }
 
   _initRainSystem() {
-    const geo = new THREE.CylinderGeometry(0.008, 0.015, 1.1, 4, 1, true);
+    const geo = new THREE.CylinderGeometry(0.011, 0.019, 1.15, 4, 1, true);
     const mat = new THREE.MeshBasicMaterial({
-      color: 0x89a8c4,
+      color: 0xc2daf0,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.56,
       depthWrite: false
     });
     this.rainMesh = new THREE.InstancedMesh(geo, mat, this.maxRainCount);
@@ -242,12 +255,12 @@ export class Atmosphere {
     }
 
     // Ground rain splash ripples
-    const splashGeo = new THREE.RingGeometry(0.06, 0.11, 8);
+    const splashGeo = new THREE.RingGeometry(0.07, 0.13, 8);
     splashGeo.rotateX(-Math.PI / 2);
     const splashMat = new THREE.MeshBasicMaterial({
-      color: 0xbcd8f0,
+      color: 0x5c738a,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.38,
       depthWrite: false,
       side: THREE.DoubleSide
     });
@@ -358,24 +371,25 @@ export class Atmosphere {
     const rainyFade = this.rainIntensity;
     const dayAmount = 1.0 - this.nightFactor;
 
-    this.sunDirection.set(sunHoriz * 0.82, Math.max(0.16, Math.abs(sunElev) * 0.88 + 0.14), 0.42).normalize();
-    this._skySunPos.set(sunHoriz * 0.82, sunElev, 0.42).normalize().multiplyScalar(4000);
+    // -0.48 Z frames sunset/sunrise along the northern city horizon behind BAKİ BİNASI
+    this.sunDirection.set(sunHoriz * 0.84, Math.max(0.16, Math.abs(sunElev) * 0.88 + 0.14), -0.48).normalize();
+    this._skySunPos.set(sunHoriz * 0.84, sunElev, -0.48).normalize().multiplyScalar(4000);
 
-    // SkyMesh physical uniforms (kept moderate in rain so clouds stay stormy, not blinding white)
+    // SkyMesh physical uniforms
     this.sky.sunPosition.value.copy(this._skySunPos);
-    const clearTurbidity = 2.2 + this.sunsetFactor * 4.3;
+    const clearTurbidity = 2.2 + this.sunsetFactor * 4.5;
     this.sky.turbidity.value = THREE.MathUtils.lerp(clearTurbidity, 4.2, rainyFade);
     const clearRayleigh = 1.35 + this.sunsetFactor * 0.95;
     this.sky.rayleigh.value = THREE.MathUtils.lerp(clearRayleigh, 0.55, rainyFade);
-    this.sky.mieCoefficient.value = THREE.MathUtils.lerp(0.004 + this.sunsetFactor * 0.007, 0.0025, rainyFade);
+    this.sky.mieCoefficient.value = THREE.MathUtils.lerp(0.004 + this.sunsetFactor * 0.008, 0.0025, rainyFade);
     this.sky.mieDirectionalG.value = 0.82;
     this.sky.cloudCoverage.value = THREE.MathUtils.lerp(0.34 + this.sunsetFactor * 0.08, 0.92, rainyFade);
     this.sky.cloudDensity.value = THREE.MathUtils.lerp(0.38 + this.sunsetFactor * 0.08, 0.90, rainyFade);
 
-    // TSL Sky calibration uniforms
-    const clearDayScale = THREE.MathUtils.lerp(0.42, 0.52, this.sunsetFactor);
-    const dayRainScale = THREE.MathUtils.lerp(clearDayScale, 0.24, rainyFade);
-    const nightScale = THREE.MathUtils.lerp(0.15, 0.10, rainyFade);
+    // TSL Sky calibration uniforms (applied after Reinhard compression)
+    const clearDayScale = THREE.MathUtils.lerp(0.92, 1.05, this.sunsetFactor);
+    const dayRainScale = THREE.MathUtils.lerp(clearDayScale, 0.44, rainyFade);
+    const nightScale = THREE.MathUtils.lerp(0.24, 0.16, rainyFade);
     this._uSkyScale.value = THREE.MathUtils.lerp(dayRainScale, nightScale, this.nightFactor);
 
     this._uSkyTint.value
@@ -383,6 +397,7 @@ export class Atmosphere {
       .lerp(this._skyTintSunset, this.sunsetFactor * 0.85)
       .lerp(this._skyTintRain, rainyFade * (1 - this.nightFactor * 0.5));
 
+    this._uSunsetAmount.value = this.sunsetFactor * (1 - rainyFade * 0.85) * (1 - this.nightFactor * 0.6);
     this._uNightAmount.value = this.nightFactor;
     this._uNightHorizon.value.copy(this._nightHorizonClear).lerp(this._nightHorizonRain, rainyFade);
     this._uNightZenith.value.copy(this._nightZenithClear).lerp(this._nightZenithRain, rainyFade);
@@ -420,9 +435,9 @@ export class Atmosphere {
     this._tempColorB.copy(this._moonColorClear).lerp(this._moonColorRain, rainyFade);
     this.sunLight.color.copy(this._tempColor).lerp(this._tempColorB, this.nightFactor);
 
-    const dayLightInt = THREE.MathUtils.lerp(1.55, 1.22, this.sunsetFactor);
-    const dayRainLightInt = THREE.MathUtils.lerp(dayLightInt, 0.50, rainyFade);
-    const nightLightInt = THREE.MathUtils.lerp(0.36, 0.24, rainyFade);
+    const dayLightInt = THREE.MathUtils.lerp(1.45, 1.20, this.sunsetFactor);
+    const dayRainLightInt = THREE.MathUtils.lerp(dayLightInt, 0.44, rainyFade);
+    const nightLightInt = THREE.MathUtils.lerp(0.34, 0.22, rainyFade);
     this.sunLight.intensity = THREE.MathUtils.lerp(dayRainLightInt, nightLightInt, this.nightFactor);
 
     // Hemisphere bounce
@@ -440,8 +455,8 @@ export class Atmosphere {
     this._tempColorB.copy(this._hemiGndNight).lerp(this._hemiGndNightRain, rainyFade);
     this.hemiLight.groundColor.copy(this._tempColor).lerp(this._tempColorB, this.nightFactor);
 
-    const hemiDayInt = THREE.MathUtils.lerp(0.58, 0.48, this.sunsetFactor * 0.5 + rainyFade * 0.5);
-    const hemiNightInt = THREE.MathUtils.lerp(0.30, 0.26, rainyFade);
+    const hemiDayInt = THREE.MathUtils.lerp(0.54, 0.44, this.sunsetFactor * 0.35 + rainyFade * 0.65);
+    const hemiNightInt = THREE.MathUtils.lerp(0.28, 0.24, rainyFade);
     this.hemiLight.intensity = THREE.MathUtils.lerp(hemiDayInt, hemiNightInt, this.nightFactor);
 
     // Fog color & dynamic rain/night visibility distance
@@ -453,18 +468,19 @@ export class Atmosphere {
     this.scene.fog.color.copy(this._tempColor).lerp(this._tempColorB, this.nightFactor);
 
     const preset = this.engine.getPreset();
-    const fogNearMult = THREE.MathUtils.lerp(1.0, 0.42, rainyFade) * THREE.MathUtils.lerp(1.0, 0.85, this.nightFactor);
-    const fogFarMult = THREE.MathUtils.lerp(1.0, 0.54, rainyFade) * THREE.MathUtils.lerp(1.0, 0.88, this.nightFactor);
+    const fogNearMult = THREE.MathUtils.lerp(1.0, 0.40, rainyFade) * THREE.MathUtils.lerp(1.0, 0.85, this.nightFactor);
+    const fogFarMult = THREE.MathUtils.lerp(1.0, 0.52, rainyFade) * THREE.MathUtils.lerp(1.0, 0.88, this.nightFactor);
     this.scene.fog.near = preset.fogNear * fogNearMult;
     this.scene.fog.far = preset.fogFar * fogFarMult;
 
-    // Calibrated exposure & PMREM environment intensity (prevents whiteout in sun & rain!)
-    const dayExp = THREE.MathUtils.lerp(0.92, 0.98, this.sunsetFactor * (1 - rainyFade));
-    const nightExp = THREE.MathUtils.lerp(1.08, 1.10, rainyFade);
-    this.engine.renderer.toneMappingExposure = THREE.MathUtils.lerp(dayExp, nightExp, this.nightFactor);
+    // Calibrated exposure & PMREM environment intensity
+    const dayExp = THREE.MathUtils.lerp(0.90, 0.96, this.sunsetFactor * (1 - rainyFade));
+    const dayRainExp = THREE.MathUtils.lerp(dayExp, 0.88, rainyFade);
+    const nightExp = THREE.MathUtils.lerp(1.06, 1.08, rainyFade);
+    this.engine.renderer.toneMappingExposure = THREE.MathUtils.lerp(dayRainExp, nightExp, this.nightFactor);
 
-    const dayEnv = THREE.MathUtils.lerp(0.52, 0.42, rainyFade);
-    const nightEnv = THREE.MathUtils.lerp(0.34, 0.36, rainyFade);
+    const dayEnv = THREE.MathUtils.lerp(0.48, 0.38, rainyFade);
+    const nightEnv = THREE.MathUtils.lerp(0.34, 0.34, rainyFade);
     this.scene.environmentIntensity = THREE.MathUtils.lerp(dayEnv, nightEnv, this.nightFactor);
 
     // Update wet surfaces (rainy reflections!)
@@ -522,7 +538,7 @@ export class Atmosphere {
 
     this.rainMesh.visible = true;
     this.rainMesh.material.color.copy(this._rainColorDay).lerp(this._rainColorNight, this.nightFactor);
-    this.rainMesh.material.opacity = THREE.MathUtils.lerp(0.50, 0.58, this.nightFactor) * this.rainIntensity;
+    this.rainMesh.material.opacity = THREE.MathUtils.lerp(0.56, 0.62, this.nightFactor) * this.rainIntensity;
 
     const count = this.activeRainCount;
     for (let i = 0; i < count; i++) {
@@ -541,8 +557,8 @@ export class Atmosphere {
 
     if (this.splashMesh) {
       this.splashMesh.visible = true;
-      this.splashMesh.material.color.copy(this._rainColorDay).lerp(this._rainColorNight, this.nightFactor);
-      this.splashMesh.material.opacity = THREE.MathUtils.lerp(0.32, 0.42, this.nightFactor) * this.rainIntensity;
+      this.splashMesh.material.color.copy(this._splashColorDay).lerp(this._splashColorNight, this.nightFactor);
+      this.splashMesh.material.opacity = THREE.MathUtils.lerp(0.38, 0.46, this.nightFactor) * this.rainIntensity;
 
       const sCount = this.activeSplashCount;
       for (let i = 0; i < sCount; i++) {

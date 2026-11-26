@@ -35,9 +35,11 @@ export class PedestrianAI {
       emissive: new THREE.Color(0x5ae2ff),
       emissiveIntensity: 2.2
     }));
+    this._tempVec = new THREE.Vector3();
     this.skinMat = track(new THREE.MeshStandardMaterial({ color: 0xdba884, roughness: 0.7 }));
     this.pantsMat = track(new THREE.MeshStandardMaterial({ color: 0x262c3a, roughness: 0.8 }));
     this.shirtColors = [0xe84855, 0x3185fc, 0xf9dc5c, 0x4bb543, 0x9b5de5, 0xf4f1de, 0xff7b54];
+    this.shirtMats = this.shirtColors.map((c) => track(new THREE.MeshStandardMaterial({ color: c, roughness: 0.72 })));
   }
 
   _initHitParticlePool() {
@@ -106,10 +108,7 @@ export class PedestrianAI {
       root.rotation.order = 'YXZ';
       root.position.set(sx, 0.08, sz);
 
-      const shirtMat = track(new THREE.MeshStandardMaterial({
-        color: this.shirtColors[i % this.shirtColors.length],
-        roughness: 0.72
-      }));
+      const shirtMat = this.shirtMats[i % this.shirtMats.length];
 
       const torso = new THREE.Mesh(this.torsoGeo, shirtMat);
       torso.position.y = 1.05;
@@ -117,14 +116,13 @@ export class PedestrianAI {
 
       const head = new THREE.Mesh(this.headGeo, this.skinMat);
       head.position.y = 1.5;
-      head.castShadow = true;
 
       const lLegP = new THREE.Group(); lLegP.position.set(-0.11, 0.75, 0);
-      const lLeg = new THREE.Mesh(this.limbGeo, this.pantsMat); lLeg.position.y = -0.3; lLeg.castShadow = true;
+      const lLeg = new THREE.Mesh(this.limbGeo, this.pantsMat); lLeg.position.y = -0.3;
       lLegP.add(lLeg);
 
       const rLegP = new THREE.Group(); rLegP.position.set(0.11, 0.75, 0);
-      const rLeg = new THREE.Mesh(this.limbGeo, this.pantsMat); rLeg.position.y = -0.3; rLeg.castShadow = true;
+      const rLeg = new THREE.Mesh(this.limbGeo, this.pantsMat); rLeg.position.y = -0.3;
       rLegP.add(rLeg);
 
       const lArmP = new THREE.Group(); lArmP.position.set(-0.29, 1.3, 0);
@@ -171,8 +169,9 @@ export class PedestrianAI {
     if (!ped || !ped.alive) return false;
 
     ped.hp -= amount;
+    this._tempVec.set(ped.root.position.x, ped.root.position.y + 1.08, ped.root.position.z);
     this._emitHitParticles(
-      new THREE.Vector3(ped.root.position.x, ped.root.position.y + 1.08, ped.root.position.z),
+      this._tempVec,
       amount >= 50 ? 12 : 7
     );
 
